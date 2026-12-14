@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src https://nominatim.openstreetmap.org https://overpass-api.de https://overpass.private.coffee https://npiregistry.cms.hhs.gov; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>TNet Outreach with ALO</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="build/icon.png">
+</head>
+<body>
+<header>
+<div class="brand"><span class="logo" data-icon="send"></span><strong>TNet Outreach</strong><small>with ALO</small></div>
+<nav id="tabs" aria-label="Navigation"></nav>
+<button id="campaign" data-act="campaign"></button>
+</header>
+<main>
+<section id="work"></section>
+<aside>
+<div class="alo"><img id="pose" alt="ALO" src="mascot-01-hello.png"><div><h2>Ask ALO</h2><button id="mode" class="flat" data-act="mode"></button></div><button data-act="reset" title="Clear chat" class="flat" data-icon="reset" aria-label="Clear chat"></button></div>
+<div id="chat" aria-live="polite"></div>
+<div id="ideas" class="actions"></div>
+<form id="ask"><textarea maxlength="2000" rows="2" id="question" placeholder="Ask about a lead or tell me what to do…" aria-label="Message ALO"></textarea><button id="send" aria-label="Ask ALO" data-icon="send"></button></form>
+</aside>
+</main>
+<footer><a href="https://www.transformaiton.net/" target="_blank" rel="noopener"><img src="brand.png" alt="Transformaiton">transformaiton.net</a><span id="saved">Saved on this device</span><div class="actions"><button data-act="update" class="flat">Update to latest</button><button class="flat" data-act="help"><span data-icon="help"></span>Help</button></div></footer>
+<dialog id="box" aria-labelledby="title"></dialog><input type="file" id="file" accept=".csv,.tsv" hidden><div id="toast" role="status" hidden></div>
+<script src="core.js"></script>
+<script src="ui.js"></script>
+</body></html>

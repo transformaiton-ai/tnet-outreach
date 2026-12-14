@@ -1,0 +1,8 @@
+{
+  "name": "tnet-outreach",
+  "productName": "TNet Outreach",
+  "version": "0.1.0",
+  "main": "main.cjs",
+  "license": "AGPL-3.0-only",
+  "private": true
+}

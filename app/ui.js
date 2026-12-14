@@ -1,0 +1,580 @@
+'use strict'
+const O=Outreach,desktop=window.tnet
+const $=id=>document.getElementById(id)
+const esc=v=>String(v??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]))
+const paths={
+  send:'M21 3 3 10l7 3 3 8 8-18ZM10 13 21 3',
+  people:'M15 20v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2M16 4a4 4 0 0 1 0 7m5 9v-2a4 4 0 0 0-3-4M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
+  rows:'M3 4h18v16H3zM3 10h18M9 10v10M15 10v10',pen:'M4 20h4L21 7l-4-4L4 16v4ZM14 6l4 4',
+  target:'M20 12a8 8 0 1 1-8-8m0 5a3 3 0 1 0 3 3m-3 0L22 2m-1 1v5m0-5h-5',
+  plug:'M8 3v5m8-5v5M5 8h14v3a7 7 0 0 1-14 0ZM12 18v4',next:'m9 5 7 7-7 7',down:'m6 9 6 6 6-6',back:'m11 4-8 8 8 8M3 12h18',
+  search:'M16 16l5 5M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0',add:'M12 4v16M4 12h16',close:'m5 5 14 14M5 19 19 5',
+  up:'M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5',export:'M12 3v13m-5-5 5 5 5-5M4 15v5h16v-5',check:'m5 12 4 4L19 6',
+  reply:'m10 5-7 7 7 7v-5c5 0 9 1 11 5 0-8-4-10-11-10z',help:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM9 9a3 3 0 0 1 6 0c0 2-3 2-3 5m0 3v.2',
+  reset:'M20 7V2m0 5h-5M4 17v5m0-5h5M20 7a9 9 0 0 0-16 3M4 17a9 9 0 0 0 16-3',
+  calendar:'M4 5h16v16H4zM4 10h16M8 3v4m8-4v4m-8 8h3',external:'M13 4h7v7m0-7-10 10m1-9H4v15h15v-7',
+  copy:'M8 8h12v13H8zM4 16H3V3h12v1',bag:'M3 7h18v13H3zM8 7V4h8v3M3 12h18M10 12v2h4v-2'
+}
+function icon(name){
+  return '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+paths[name]+'"/></svg>'
+}
+document.querySelectorAll('[data-icon]').forEach(e=>e.innerHTML=icon(e.dataset.icon))
+const box=$('box'),slot='tnet.outreach.1'
+let state,damaged=false,tab='Prospects',selected='',query='',filter='',offset=0,messages=[],timer
+let ready=!!desktop?.ready()
+try{
+  const value=desktop?desktop.read():localStorage.getItem(slot)
+  if(value)state=JSON.parse(value)
+}catch{damaged=true}
+if(!state){
+  const first=O.demo()
+  state={active:first.id,campaigns:[first],blocked:[],ai:false}
+}
+const campaign=()=>state.campaigns.find(c=>c.id===state.active)
+const current=()=>campaign().leads.find(p=>p.id===selected)
+const blocked=p=>p.blocked||(p.email&&state.blocked.includes(p.email))
+const active=p=>!blocked(p)&&p.stage!=='Archived'
+const due=p=>p.due&&p.due<=O.today()&&p.stage!=='Won'
+function notify(text){
+  $('toast').textContent=text;$('toast').hidden=false
+  clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,4800)
+}
+function save(){
+  try{
+    if(damaged)throw Error()
+    const text=JSON.stringify(state)
+    if(desktop)desktop.save(text)
+    else localStorage.setItem(slot,text)
+    $('saved').textContent='Saved on this device'
+  }catch{
+    $('saved').textContent='Unable to save'
+    notify('Unable to save. Export the list before closing this page.')
+  }
+}
+function btn(action,label,cls='',glyph='',val=''){
+  return '<button type="button" class="'+cls+'" data-act="'+action+'" data-val="'+esc(val)+'">'+(glyph?icon(glyph):'')+esc(label)+'</button>'
+}
+function options(list,chosen){
+  return list.map(v=>'<option value="'+esc(v)+'" '+(v===chosen?'selected':'')+'>'+esc(v)+'</option>').join('')
+}
+function field(label,key,value='',attrs='',wide=false){
+  return '<label class="'+(wide?'full':'')+'">'+esc(label)+'<input name="'+key+'" value="'+esc(value)+'" '+attrs+'></label>'
+}
+function area(label,key,value='',attrs=''){
+  return '<label class="full">'+esc(label)+'<textarea name="'+key+'" rows="3" '+attrs+'>'+esc(value)+'</textarea></label>'
+}
+function link(url,text){
+  return O.url(url)?'<a href="'+esc(O.url(url))+'" target="_blank" rel="noopener noreferrer">'+esc(text)+icon('external')+'</a>':''
+}
+function error(e){
+  if(box.open){$('error').textContent=e.message;$('error').hidden=false}
+  else notify(e.message)
+}
+function dialog(title,body,submit,fn){
+  box.innerHTML='<div class="bar"><h2 id="title">'+esc(title)+'</h2><button type="button" data-act="close" aria-label="Close" class="flat">'+icon('close')+'</button></div><form id="form" class="flow">'+body+'<p hidden class="notice" id="error" role="alert"></p>'+(submit?'<div class="actions">'+btn('close','Cancel','flat')+'<button type="submit" class="primary">'+esc(submit)+'</button></div>':'')+'</form>'
+  if(!box.open)box.showModal()
+  const form=$('form')
+  form.onsubmit=async e=>{
+    e.preventDefault()
+    if(!fn||form.dataset.busy)return
+    const button=form.querySelector('[type=submit]')
+    form.dataset.busy='true';button.disabled=true;button.textContent='Working…'
+    $('error').hidden=true
+    try{await fn(Object.fromEntries(new FormData(form)),form)}
+    catch(e){if(form===$('form'))error(e);else notify(e.message)}
+    finally{button.disabled=false;button.textContent=submit;delete form.dataset.busy}
+  }
+}
+function go(next='Prospects',id=''){
+  box.close();tab=next;selected=id;query='';filter='';offset=0;render();scrollTo(0,0)
+}
+function heading(title,sub,actions=''){
+  return '<div class="bar"><div><h1>'+esc(title)+'</h1><p>'+esc(sub)+'</p></div><div class="actions">'+actions+'</div></div>'
+}
+function avatar(p){
+  const initials=p.name.split(/\s+/).slice(0,2).map(w=>w[0]).join('').toUpperCase()
+  return '<span class="initial t'+campaign().leads.indexOf(p)%5+'">'+esc(initials)+'</span>'
+}
+function badge(p){
+  return '<span class="badge s'+O.stages.indexOf(p.stage)+'">'+esc(blocked(p)?'Blocked':p.stage)+'</span>'
+}
+function row(p){
+  const subtitle=tab==='Pipeline'&&p.due?'Follow up '+p.due:p.contact||p.city||p.origin
+  const second=tab==='Drafts'?p.draft.subject:p.email||p.phone||O.host(p.website)||'Research needed'
+  const note=p.queued?'In Sellbird review':tab==='Drafts'?'Subject':p.sample?'Example':p.email?p.status:p.phone?'Phone listed':'Find contact'
+  return '<button class="lead" data-act="open" data-val="'+p.id+'"><div class="name">'+avatar(p)+'<div><b class="cut">'+esc(p.name)+'</b><small class="cut">'+esc(subtitle)+'</small></div></div><div class="reach"><span class="cut">'+esc(second)+'</span><small>'+esc(note)+'</small></div>'+badge(p)+icon('next')+'</button>'
+}
+function metrics(){
+  const list=campaign().leads.filter(active)
+  const stats=tab==='Pipeline'?
+    [['Due now','Due','calendar'],['Replies','Replied','reply'],['Meetings','Meeting','people'],['Won','Won','target']]:
+    [['Prospects','','people'],['With email','With email','send'],['Shortlisted','Shortlisted','target'],['Drafts','With draft','pen']]
+  return '<div class="stats panel">'+stats.map(([label,key,glyph])=>'<button data-act="filter" data-val="'+key+'" class="'+(key&&filter===key?'chosen':'')+'">'+label+icon(glyph)+'<span class="num">'+list.filter(p=>matches(p,key)).length+'</span></button>').join('')+'</div>'
+}
+function matches(p,k){
+  if(k==='Do not contact')return blocked(p)
+  if(blocked(p))return false
+  if(k==='Archived')return p.stage==='Archived'
+  if(!active(p))return false
+  if(k==='With email')return p.email
+  if(k==='With draft')return p.draft
+  if(k==='Due')return due(p)
+  return !k||p.stage===k
+}
+function filtered(){
+  const q=O.norm(query)
+  const list=campaign().leads.filter(p=>(tab!=='Drafts'||p.draft)&&matches(p,filter)&&
+    (!q||[p.name,p.city,p.contact,p.email,p.phone,p.note,p.evidence,p.website].some(s=>O.norm(s).includes(q))))
+  if(tab==='Pipeline')list.sort((a,b)=>(a.due||'9999').localeCompare(b.due||'9999'))
+  return list
+}
+function table(){
+  const list=filtered()
+  if(!list.length){
+    const empty=filter||query
+    return '<div class="flow empty"><img src="mascot-08-thinking.png" alt=""><h2>'+(empty?'No matches':tab==='Drafts'?'Write your first email':'Find your first prospects')+'</h2><p>'+(empty?'Try a different search or filter.':tab==='Drafts'?'Open a prospect and choose Write draft.':'Search a map, the US healthcare registry or your own list.')+'</p>'+(empty?btn('clear','Show all','aqua'):tab==='Drafts'?btn('nav','Browse prospects','aqua','people','Prospects'):btn('find','Find leads','primary','search'))+'</div>'
+  }
+  return '<div class="listhead"><span>Business</span><span>'+(tab==='Drafts'?'Draft':'Contact')+'</span><span>Stage</span><span></span></div>'+list.slice(offset,offset+30).map(row).join('')+'<div class="bar bottom"><span>'+ (offset+1)+'–'+Math.min(offset+30,list.length)+' of '+list.length+' · '+(tab==='Pipeline'?'Earliest follow-up first':'Open a business to review')+'</span>'+(offset?btn('prev','Back','flat'):'')+(offset+30<list.length?btn('next','Next','flat'):'')+btn('export','Export CSV','flat','export')+'</div>'
+}
+function listPage(){
+  const c=campaign()
+  const total=c.leads.filter(p=>active(p)&&p.stage==='Won').reduce((n,p)=>n+Number(p.value||0),0)
+  const actions=tab==='Prospects'?btn('import','Import','','up')+btn('find','Find leads','primary','search'):btn('nav','Browse prospects','primary','people','Prospects')
+  const extra=tab==='Pipeline'?' · $'+total.toLocaleString('en-US')+' won':''
+  return heading(tab,c.name+extra,actions)+(tab==='Drafts'?'':metrics())+
+    '<div class="panel"><div class="tools"><div class="search">'+icon('search')+'<input type="search" aria-label="Search prospects" id="search" placeholder="Search prospects…" value="'+esc(query)+'"></div><select id="filter" aria-label="Filter"><option value="">All active</option>'+options(['With email','With draft','Due',...O.stages,'Do not contact'],filter)+'</select>'+btn('add','Add lead','small','add')+'</div><div id="table">'+table()+'</div></div>'+
+    '<div class="bar"><small>'+(c.demo?'Example workspace · Fictional contacts for practice.':'Research list · Check addresses before outreach.')+'</small>'+btn('new','New campaign','flat','add')+'</div>'+
+    (c.leads.some(p=>p.origin==='OpenStreetMap')?link('https://www.openstreetmap.org/copyright','© OpenStreetMap contributors · ODbL'):'')
+}
+function detail(p){
+  const d=p.draft
+  let body='<div class="bar">'+btn('back','Back to '+tab.toLowerCase(),'flat','back')+btn('brief','Edit campaign','flat','pen')+'</div>'+
+    '<div class="panel pad flow"><div class="bar"><div class="name">'+avatar(p)+'<div><h2>'+esc(p.name)+'</h2><small>'+esc([p.contact,p.title,p.city].filter(Boolean).join(' · '))+'</small></div></div>'+badge(p)+'</div>'+
+    '<div class="actions">'+(p.email?'<b>'+esc(p.email)+'</b><span class="badge">'+esc(p.sample?'Example':p.status)+'</span>':'<small>Email to research</small>')+esc(p.phone)+link(p.website,O.host(p.website))+'</div>'+
+    '<div class="evidence flow"><h3>Why this prospect?</h3><p>'+esc(p.evidence||'Add one observation from their website to support a personal introduction.')+'</p><div class="bar"><small>'+esc(p.origin)+' · '+esc(p.date)+'</small>'+link(p.source,'View source')+'</div></div>'+
+    '<div class="actions">'+(active(p)&&!p.sample&&p.email?btn('verify','Verify address','small','check'):'')+(active(p)&&p.website&&!p.sample?btn('research','Read website','small','search'):'')+(active(p)&&p.phone?btn('call','Call script','aqua'):'')+(!p.website&&!p.sample?link('https://www.google.com/search?q='+encodeURIComponent(p.name+' '+p.city+' official website'),'Find website'):'')+btn('edit','Edit details','flat','pen')+'</div></div>'
+  if(!active(p))body+='<p class="notice">Outreach is on hold for this contact.</p>'
+  else if(!d)body+='<div class="bar panel pad"><div><h3>Prepare an introduction</h3><p>Review ALO’s suggestion before using it.</p></div><div class="actions">'+(p.stage==='New'?btn('shortlist','Shortlist','','target'):'')+btn('write','Write draft','primary','pen')+'</div></div>'
+  else body+='<div class="panel pad flow"><div class="bar"><h2>Email draft</h2>'+btn('copy','Copy draft','small','copy')+'</div>'+
+    field('Subject','subject',d.subject,'id="subject" maxlength="180"')+area('Message','body',d.body,'id="body" maxlength="7000"')+
+    '<div class="bar"><small id="words"></small><small>Edits save as you type</small></div><div class="actions">'+
+    (state.ai&&ready?btn('improve','Ask ALO to rewrite','aqua','pen'):'')+btn('rewrite','Shorter','small','','short')+btn('rewrite','Softer','small','','soft')+btn('rewrite','Follow-up','small','','follow')+
+    (p.previous?btn('undo','Undo rewrite','flat','back'):'')+'</div><p class="notice">'+(p.sample?'Practice draft. Create a campaign for real prospects.':p.queued?'In Sellbird for review. Edits here apply only to the local copy.':p.status==='Verified'?'Review again in Sellbird before sending.':'Write now and verify the address before adding this draft to the outbox.')+'</p>'+
+    '<div class="actions">'+(p.sample?btn('new','Create campaign','primary','add'):p.queued?btn('engine','Open outbox','primary','external','outbox'):p.status==='Verified'?btn('queue','Send to review','primary','send'):p.email?btn('verify','Verify to continue','aqua','check'):btn('edit','Add an email','aqua','pen'))+'</div></div>'
+  return body+'<div class="panel pad flow"><h3>Follow-up & deal</h3><div class="fields"><label>Stage<select id="stage" '+(blocked(p)?'disabled':'')+'>'+options(O.stages,p.stage)+'</select></label>'+
+    field('Next follow-up','due',p.due,'id="due" type="date"')+field('Value in USD','value',p.value||'','id="value" type="number" min="0" step=".01"')+area('Notes','note',p.note,'id="note" maxlength="4000"')+'</div><div class="bar"><small>Stages track your local progress.</small>'+(!blocked(p)?btn('block','Do not contact','flat'):'')+'</div>'+
+    (p.history.length?'<details><summary>Activity</summary>'+p.history.map(h=>'<p>'+esc(h.date)+' · '+esc(h.text)+'</p>').join('')+'</details>':'')+'</div>'
+}
+function render(){
+  $('tabs').innerHTML=['Prospects','Drafts','Pipeline','Connections'].map((t,i)=>btn('nav',t,t===tab?'on':'',['people','pen','rows','plug'][i],t)).join('')
+  $('campaign').innerHTML=icon('bag')+'<span class="cut">'+esc(campaign().name)+'</span>'+icon('down')
+  const p=current()
+  $('work').innerHTML=p?detail(p):tab==='Connections'?connections():listPage()
+  if($('search'))$('search').oninput=e=>{query=e.target.value;offset=0;$('table').innerHTML=table()}
+  if($('filter'))$('filter').onchange=e=>{filter=e.target.value;offset=0;render()}
+  if(p){
+    if($('body')){
+      function count(){$('words').textContent=p.draft.body.trim().split(/\s+/).filter(Boolean).length+' words'}
+      count()
+      for(const key of ['body','subject'])$(key).oninput=e=>{p.draft[key]=e.target.value;count();save()}
+    }
+    $('stage').onchange=e=>{O.change(p,e.target.value);save();render()}
+    for(const key of ['due','note','value'])$(key).oninput=e=>{
+      p[key]=key==='value'?Math.max(0,Number(e.target.value)):e.target.value;save()
+    }
+  }
+  renderChat()
+}
+
+function switchTo(id){
+  state.active=id;messages=[];save();go()
+}
+function campaigns(){
+  dialog('Your campaigns',state.campaigns.map(c=>'<button type="button" class="tile" data-act="switch" data-val="'+c.id+'"><div>'+esc(c.name)+'<small>'+c.leads.length+' records · '+esc(c.brand||c.sector)+'</small></div>'+icon(c===campaign()?'check':'next')+'</button>').join('')+'<div class="actions">'+btn('new','New campaign','primary','add')+btn('brief','Edit current','flat','pen')+'</div>')
+}
+function brief(edit=false){
+  const c=edit?campaign():O.campaign()
+  dialog(edit?'Campaign brief':'Create a campaign','<div class="fields">'+field('Campaign name','name',c.name,'required maxlength="90" placeholder="Orange County contractors"',true)+
+    field('Business name','brand',c.brand,'maxlength="90"')+field('Your first name','sender',c.sender,'maxlength="60"')+
+    '<label>Business category<select name="sector">'+options(Object.keys(O.industries),c.sector)+'</select></label>'+
+    field('City and region','place',c.place,'maxlength="120" placeholder="Fountain Valley, CA"')+
+    area('We…','offer',c.offer,'maxlength="350" placeholder="help local businesses respond to inquiries after hours"')+
+    area('Question to start the conversation','question',c.question,'maxlength="300" placeholder="How do you handle inquiries that come in after hours?"')+
+    '</div><small>This brief guides new drafts. Your sending account is set up separately in Sellbird.</small>',edit?'Save brief':'Create campaign',data=>{
+      if(!data.name.trim())throw Error('Name your campaign.')
+      Object.assign(c,data)
+      if(edit){save();box.close();render();return}
+      state.campaigns.push(c);switchTo(c.id)
+      dialog('Bring in your first prospects','<p>Search a map or the US healthcare registry, import a list or add a contact.</p>'+btn('find','Find leads','primary','search')+btn('import','Import CSV','aqua','up')+btn('add','Add one prospect','','add'))
+    })
+}
+function leadForm(p,suggestion={}){
+  const v={...p,...suggestion}
+  dialog(p?'Edit prospect':'Add a prospect','<div class="fields">'+field('Business','name',v.name,'required maxlength="150"',true)+
+    field('Contact name','contact',v.contact,'maxlength="100"')+field('Role','title',v.title,'maxlength="100"')+field('Work email','email',v.email,'type="email" maxlength="220"')+
+    field('Phone','phone',v.phone,'maxlength="55"')+field('Website','website',v.website,'maxlength="600" placeholder="example.com"')+field('Location','city',v.city||campaign().place,'maxlength="150"')+
+    area('Evidence to mention in your draft','evidence',v.evidence,'maxlength="600" placeholder="A specific observation you can support"')+field('Source link','source',v.source,'maxlength="850"',true)+'</div>',p?'Save details':'Add lead',data=>{
+      const next=O.lead(data)
+      if(!data.name.trim())throw Error('Add a business name.')
+      if(data.website&&!next.website||data.source&&!next.source)throw Error('Check your website and source links.')
+      if(next.email&&!O.emailOK(next.email))throw Error('Check the email format.')
+      if(next.email&&state.blocked.includes(next.email)&&next.email!==p?.email)throw Error('This address is blocked.')
+      if(next.email&&campaign().leads.some(l=>l!==p&&l.email===next.email))throw Error('This address is already in your campaign.')
+      if(p){
+        if(p.email!==next.email){
+          if(p.queued)throw Error('Review the queued recipient in Sellbird first.')
+          p.status='Unchecked'
+        }
+        if(p.evidence!==next.evidence||p.source!==next.source){p.date=O.today();p.origin=suggestion.source?'Website review':'Manual'}
+        for(const key of Object.keys(data))p[key]=next[key]
+        O.change(p,null,'Updated details')
+      }else destination().leads.unshift(next)
+      save();go('Prospects',p?.id||next.id)
+    })
+}
+function download(name,text){
+  const a=document.createElement('a')
+  a.href=URL.createObjectURL(new Blob([text],{type:'text/csv;charset=utf-8'}))
+  a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2200)
+}
+function destination(){
+  if(!campaign().demo)return campaign()
+  const {place,sector}=campaign()
+  const c=O.campaign({place,sector,name:'My first campaign'})
+  state.campaigns.push(c);state.active=c.id;messages=[]
+  return c
+}
+function preview(rows){
+  const c=campaign()
+  const {accepted,skipped,invalid,excluded}=O.preview(c,rows,state.blocked)
+  const limited=accepted.length>100
+  const checks=accepted.slice(0,limited?8:100).map(p=>'<label>'+(limited?'':'<input name="pick" type="checkbox" value="'+p.id+'" checked>')+'<span>'+esc(p.name)+'<br><small>'+esc([p.email,p.phone,p.city].filter(Boolean).join(' · ')||'Contact to research')+'</small></span></label>').join('')
+  dialog('Review '+accepted.length+' new prospects','<p class="muted">'+skipped+' duplicates · '+invalid+' incomplete or invalid · '+excluded+' blocked</p>'+(accepted.length>1&&!limited?'<div class="actions">'+btn('pick','Select all','flat','','yes')+btn('pick','Clear selection','flat','','no')+'</div>':'')+'<div class="checks flow">'+checks+'</div>'+(limited?'<p>And '+(accepted.length-8)+' more</p>':'')+(!accepted.length?btn('close','Return to list'):''),
+    accepted.length?(c.demo?'Add to a new campaign':'Add to '+c.name):'',(_,form)=>{
+      const chosen=new Set(new FormData(form).getAll('pick'))
+      const added=limited?accepted:accepted.filter(p=>chosen.has(p.id))
+      if(!added.length)throw Error('Choose at least one prospect.')
+      destination().leads.push(...added);save();go();notify(added.length+' prospects added.')
+      if(c.demo)brief(true)
+    })
+}
+function importDialog(){
+  dialog('Bring in prospects','<p>Upload a CSV or paste a table with a header. Include Company, Contact, Email, Website, City, Phone, Evidence or Source.</p><div class="actions">'+btn('file','Choose a file','aqua','up')+btn('template','Get template','flat','export')+'</div>'+
+    area('Paste rows','paste','','required placeholder="Company,Email,Website"')+'<small>Addresses start unchecked. Blocked contacts and duplicates are skipped.</small>','Preview rows',data=>preview(O.parseCSV(data.paste)))
+}
+$('file').onchange=async e=>{
+  const file=e.target.files[0]
+  e.target.value=''
+  if(!file)return
+  try{
+    if(file.size>5000000)throw Error('Please import up to 5 MB at a time.')
+    preview(O.parseCSV(await file.text()))
+  }catch(e){error(e)}
+}
+function find(place=campaign().place,sector=campaign().sector){
+  dialog('Find local businesses','<div class="actions">'+btn('registry','US healthcare registry','aqua','search')+btn('engine','More providers','flat','external','discover')+'</div><h3>Search the map</h3><label>Business category<select name="sector">'+options(Object.keys(O.industries),sector)+'</select></label>'+
+    field('City and region','place',place,'required maxlength="120" placeholder="Fountain Valley, CA"')+
+    '<label>Radius<select name="radius"><option value="3">2 miles</option><option selected value="8">5 miles</option><option value="16">10 miles</option><option value="32">20 miles</option></select></label>'+
+    '<small>Free map data · Up to 80 businesses per request. Coverage varies by category.</small>'+link('https://www.openstreetmap.org/copyright','© OpenStreetMap contributors')+
+    '<div class="actions">'+btn('import','Import a list','flat','up')+'</div>','Check location',async(data,form)=>{
+      let points
+      try{points=await (desktop||O).locate(data.place)}
+      catch{throw Error('Could not reach the location service. Try again in the desktop app or import a CSV.')}
+      if(!points.length)throw Error('No matching city. Include a state or country.')
+      if(!box.open||form!==$('form'))return
+      dialog('Confirm your search','<p>'+esc(data.sector)+' within '+esc(data.radius)+' km of</p><label>Location<select name="index">'+points.map((p,i)=>'<option value="'+i+'">'+esc(p.name)+'</option>').join('')+'</select></label><small>Review the matches before adding them to your list.</small>','Search businesses',async(choice,form)=>{
+        const {lat,lon}=points[Number(choice.index)]
+        const rows=await (desktop||O).search({...data,lat,lon,radius:Number(data.radius)})
+        if(!rows.length)throw Error('No businesses found. Try a larger radius or another provider.')
+        if(box.open&&form===$('form'))preview(rows)
+      })
+    })
+}
+function registryDialog(){
+  const c=campaign(),parts=c.place.split(',').map(s=>s.trim())
+  dialog('US healthcare registry','<p>Look up active organizations by practice location. Verify office details and the public-facing name before you contact anyone.</p>'+
+    '<label>Practice type<select name="sector">'+options(Object.keys(O.specialties),c.sector)+'</select></label>'+
+    '<div class="fields">'+field('City','city',parts[0],'required maxlength="90"')+field('State code','state',parts[1]?.length===2?parts[1]:'','required maxlength="2" placeholder="CA"')+'</div>'+
+    '<small>CMS NPI Registry · First 80 matching records. Organization names and office numbers only. Listing does not indicate interest.</small>'+link('https://npiregistry.cms.hhs.gov/','NPI Registry'),
+    'Search registry',async(data,form)=>{
+      let rows
+      try{rows=await (desktop||O).registry(data)}catch(e){throw Error(desktop?e.message:'Registry unavailable in this browser. Try the desktop version or check your search terms.')}
+      if(!rows.length)throw Error('No active organizations matched this city and specialty.')
+      if(box.open&&form===$('form'))preview(rows)
+    })
+}
+function callScript(p){
+  const c=campaign()
+  const intro='Hi, this is '+(c.sender||'[your name]')+(c.brand?' with '+c.brand:'')+'. Is this a good time for a quick question?'
+  const offer=c.offer?'We '+c.offer.replace(/[. ]+$/,'')+'. ':''
+  dialog('Call guide','<h3>'+esc(p.name)+'</h3><b>'+esc(p.phone)+'</b><p class="evidence">'+esc(intro)+'</p><p>'+esc(offer+(c.question||'Who would be the best person to speak with about this?'))+'</p><small>Confirm the office and ask permission before sending anything. Log the outcome and next step in Follow-up & deal.</small>'+btn('close','Done','aqua'))
+}
+function improve(p){
+  const c=campaign(),before=JSON.stringify(p.draft)
+  dialog('Rewrite with ALO',area('What should change?','prompt','Focus on the observation and ask one short, specific question.','required maxlength="800"')+'<small>This sends your instruction, campaign brief, evidence and draft to your Sellbird model.</small>','Suggest a rewrite',async(data,form)=>{
+    const response=await run('ask',{question:'Rewrite the email body only. Keep the same sender, use only supported facts and return plain text without subject or comments. Request: '+data.prompt,brief:{brand:c.brand,offer:c.offer,question:c.question},lead:{name:p.name,evidence:p.evidence,draft:p.draft}})
+    if(form!==$('form')||!box.open||p!==current())return
+    if(before!==JSON.stringify(p.draft)||response.answer.length>7000)throw Error('Check your original draft and try a shorter instruction.')
+    review(p,{subject:p.draft.subject,body:response.answer})
+  })
+}
+function review(p,suggestion){
+  dialog('Review suggested edit','<b>'+esc(suggestion.subject)+'</b><p class="evidence note">'+esc(suggestion.body)+'</p>','Use this draft',()=>{
+    p.previous=p.draft;p.draft=suggestion;O.change(p,null,'Applied rewrite');save();box.close();render()
+  })
+}
+function write(style='first'){
+  const p=current()
+  if(!p||!active(p))return
+  const suggestion=O.draft(campaign(),p,style)
+  if(p.draft){
+    review(p,suggestion)
+  }else{
+    p.draft=suggestion
+    O.change(p,['New','Shortlisted'].includes(p.stage)?'Drafted':null,'Created draft')
+    save();render();$('body')?.focus()
+  }
+}
+const groups={
+  Outbound:{company:'Your business',signals:'Targeting signals',discover:'All search providers',companies:'Companies',prospects:'People',campaigns:'Campaigns',outbox:'Review & approve',conversations:'Replies',social:'Social drafts'},
+  Inbound:{leads:'Website leads',texts:'Text messages',texting:'Consent',mentions:'Brand mentions'},
+  'Schedule & results':{calendar:'Calendar',numbers:'Reports',usage:'AI usage'},
+  'Sending & setup':{setup:'Setup guide',inboxes:'Mailboxes',records:'Email records',controls:'Sending mode',limits:'Limits',neveremail:'Opt-outs & bounces',agent:'Agent access',events:'Webhooks',activity:'Activity',settings:'Settings',suite:'All capabilities'}
+}
+function connections(){
+  const live=ready&&desktop.running()
+  const title=ready?'Sellbird installed':desktop?'Connect Sellbird':'Browser edition'
+  const description=ready?'Open the full dashboard to confirm your audience and review sending settings. You can import people back into this campaign.':desktop?'Install the pinned Sellbird engine in a separate Python environment. You decide when to connect mail and start a campaign.':'Use the desktop app for live website research, AI chat, address verification, mail and integrations. Transfer your list with Export CSV.'
+  const actions=ready?btn('engine','Open Sellbird','primary','external','today')+btn('sync','Load people','aqua','reset')+btn('pause','Pause sending','small')+btn('owner','Owner dashboard','flat','plug'):btn('install',desktop?'Install engine':'Desktop setup','primary','plug')
+  return heading('Connections','Sellbird handles live campaigns and mail. TNet keeps your research and drafts on this device.')+
+    '<div class="panel pad flow"><div class="bar"><h2>'+title+'</h2><span class="badge">Sellbird 0.5.0</span></div><p>'+description+'</p><div class="actions">'+actions+'</div></div>'+
+    '<div class="fields">'+[['company','Describe your business','Review the offer and audience.'],['inboxes','Connect your mailbox','Gmail, Microsoft 365 or SMTP.'],['signals','Choose buying signals','Decide which findings qualify a lead.'],['outbox','Review outgoing mail','Approve, edit or reject each email.']].map(([key,title,desc])=>'<button data-act="engine" data-val="'+key+'" class="tile"><div><h3>'+title+'</h3><small>'+desc+'</small></div>'+icon('next')+'</button>').join('')+'</div>'+
+    (ready?'<div class="panel pad flow"><div class="bar"><h3>Live processing</h3><span id="workerStatus" class="badge">'+(live?'Running':'Stopped')+'</span></div><p>Process approved messages and replies across your Sellbird workspace while TNet is open. Independently started workers and third-party campaigns have separate controls.</p><div class="actions">'+btn(live?'stopWorker':'startWorker',live?'Stop worker':'Start live worker','small')+btn('engine','Review limits','flat','external','limits')+'</div></div>':'')+
+    '<div class="panel pad flow"><h2>All Sellbird tools</h2>'+Object.entries(groups).map(([name,group])=>'<details><summary>'+name+'</summary><div class="actions">'+Object.entries(group).map(([key,label])=>btn('engine',label,'small','external',key)).join('')+'</div></details>').join('')+link('https://github.com/ethanplusai/sellbird/tree/b9787e43dd06f75fb000b42aab8cd611fd93abb4','Sellbird source · AGPL-3.0-only')+'</div>'
+}
+const github='https://github.com/transformaiton-ai/tnet-outreach'
+function setup(){
+  if(!desktop)return dialog('Desktop setup','<p>Paste this into Claude Code or Codex on your computer.</p><p class="evidence">Setup github.com/transformaiton-ai/tnet-outreach</p>'+link(github,'GitHub project')+'<small>Use Export CSV to transfer your prospect list. This browser keeps its own workspace.</small>'+btn('close','Got it','aqua'))
+  dialog('Install Sellbird','<p>Download the pinned engine and dependencies from GitHub and PyPI. You’ll need Python 3.11 or newer. Installation can take several minutes.</p><p>On Windows, use Claude for model calls. macOS and Linux also support Codex CLI 0.159.3 in this engine version. Verification providers may use credits.</p>','Install engine',async()=>{
+    await desktop.install();ready=true;go('Connections');notify('Sellbird installed. Start with your business profile.')
+  })
+}
+async function run(task,data={}){
+  const output=await desktop.run(task,data)
+  if(!output||output.error)throw Error(output?.error||'No response from Sellbird.')
+  return output
+}
+async function progress(title,task,data){
+  dialog(title,'<p>Working with Sellbird…</p>')
+  const form=$('form')
+  try{return await run(task,data)}
+  finally{if(form===$('form'))box.close()}
+}
+async function engine(action,key,p){
+  if(!ready)return setup()
+  if(action==='engine')return progress('Opening your dashboard','open',{tab:key})
+  if(action==='sync'){
+    const result=await progress('Loading people','people')
+    if(result.rows.length)return preview(result.rows)
+    return notify('No eligible contacts in the latest 200 Sellbird records.')
+  }
+  if(action==='pause')return dialog('Pause native email?','<p>Existing Instantly campaigns have their own controls in Instantly.</p>','Pause sending',async()=>{await run('pause');box.close();notify('Native email paused.')})
+  if(!p||p.sample||!active(p))return
+  if(action==='research'){
+    const result=await progress('Reading public pages','research',{website:p.website})
+    if(p!==current())return
+    dialog('Review website findings','<p>'+result.pages+' pages checked. Match each address to the person or office before using it.</p><label>Published address<select name="mail"><option value="">Keep current</option>'+options(result.emails.map(e=>e.email))+'</select></label><label>Named staff<select name="person"><option value="">Keep current</option>'+result.people.map((v,i)=>'<option value="'+i+'">'+esc(v.name+' · '+v.title)+'</option>').join('')+'</select></label>'+
+      result.emails.map(e=>link(e.source,e.email)).join('')+result.people.map(e=>link(e.source,e.name)).join('')+'<small>Verify published addresses before outreach.</small>','Review details',data=>{
+        const person=result.people[data.person],mail=result.emails.find(e=>e.email===data.mail)
+        leadForm(p,{email:mail?.email||p.email,contact:person?.name||p.contact,title:person?.title||p.title,source:p.source||person?.source||mail?.source||p.website})
+      })
+  }
+  if(action==='verify')return dialog('Check email address','<p>Check '+esc(p.email)+' with Sellbird. Your configured checker may use a credit.</p>','Check address',async()=>{
+    const email=p.email,result=await run('verify',{email})
+    if(email!==p.email)throw Error('The address changed. Check it again.')
+    p.status=result.status;O.change(p,null,'Verification · '+result.status);save();box.close();render();notify(result.message)
+  })
+  if(action==='queue'&&p.draft&&p.status==='Verified'&&!p.queued){
+    const snapshot=JSON.stringify(p)
+    return dialog('Send this draft to review?','<b>'+esc(p.email)+'</b><p>'+esc(p.draft.subject)+'</p><p class="note evidence">'+esc(p.draft.body)+'</p><small>Sellbird rechecks the address, which may use a credit. Review and approve the email separately in the outbox.</small>','Add to review queue',async()=>{
+      if(snapshot!==JSON.stringify(p)||!active(p))throw Error('Review the latest changes first.')
+      const response=await run('queue',{email:p.email,name:p.name,draft:p.draft,contact:p.contact,title:p.title,phone:p.phone})
+      p.queued=response.item;O.change(p,null,'Added to Sellbird for human review');save();box.close();render()
+    })
+  }
+}
+
+function recommended(){
+  const list=campaign().leads.filter(p=>active(p)&&!p.queued&&['New','Shortlisted','Drafted'].includes(p.stage))
+  return list.sort((a,b)=>O.priority(b)-O.priority(a))[0]
+}
+function explain(p){
+  if(!active(p))return 'This contact is on hold.'
+  if(p.stage==='Won')return 'You marked this deal won. Record its value and any next steps below.'
+  return (p.evidence?'You have a specific detail for the opening line. ':'Check the website for a detail you can use in the opening line. ')+
+    (p.sample?'This is a fictional example.':p.status==='Verified'?'The address passed the last check.':p.email?'The address still needs a successful check.':'Find a published business email or call to ask who handles this.')+
+    ' Buying interest is unknown.'
+}
+function renderChat(){
+  const p=current(),c=campaign(),top=recommended()
+  const context=p?.id||tab
+  $('pose').src=p?.stage==='Won'?'mascot-03-celebrate.png':p?'mascot-08-thinking.png':'mascot-01-hello.png'
+  $('mode').innerHTML=(ready&&state.ai?'AI chat':'Guided mode')+icon('down')
+  const intro=p?(active(p)?(p.draft?'I can suggest a shorter draft or schedule a follow-up. You control what goes out.':explain(p)):explain(p)):
+    tab==='Connections'?'Start with your business profile. Then connect a mailbox and check that human approval is turned on.':
+    tab==='Pipeline'?c.leads.filter(p=>active(p)&&due(p)).length+' follow-ups due. Log replies and meetings here to see how your campaign is doing.':
+    tab==='Drafts'?'Choose a draft to edit. Check the opening line against your source before you use it.':
+    top?'I’d start with '+top.name+'. '+explain(top):'Tell me who you want to reach, like “Find dentists in Irvine, CA”. You can also import a spreadsheet.'
+  const first=tab==='Prospects'&&!p&&top?btn('open','Review '+top.name,'aqua','next',top.id):''
+  $('chat').innerHTML='<div class="bubble">'+esc(intro)+first+'</div>'+messages.filter(m=>m.context===context).map(m=>'<div class="bubble'+(m.user?' user':'')+'">'+esc(m.text)+'</div>').join('')
+  $('chat').scrollTop=$('chat').scrollHeight
+  const hints=p&&active(p)?['Why this lead?',p.draft?'Make it shorter':'Write a draft','Follow up tomorrow']:
+    tab==='Connections'?['How do I verify emails?','How does sending work?']:['Who should I start with?','Find more leads','What’s due?']
+  $('ideas').innerHTML=hints.map(v=>btn('ask',v,'','',v)).join('')
+}
+async function ask(text){
+  text=text.trim()
+  if(!text)return
+  const q=O.norm(text),p=current(),context=p?.id||tab,c=campaign(),top=recommended()
+  const reply=text=>{messages.push({context,text});renderChat()}
+  messages.push({user:true,text,context});messages=messages.slice(-50);renderChat()
+  const action=()=>{if(p&&active(p))return true;reply('Open an active prospect first.');return false}
+  if(/call script|call guide|what.*say.*phone/.test(q)&&p&&active(p))return callScript(p)
+  if(/registry|npi/.test(q))return registryDialog()
+  if(/^(find|look for|search|show me) /.test(q)&&!/draft|due|pipeline|shortlist/.test(q)){
+    const sector=Object.keys(O.industries).find(k=>q.includes(k.toLowerCase().replace(/s$/,'')))
+    const place=text.split(/\s+(?:in|near|around)\s+/i)[1]?.replace(/[?.!]$/,'')
+    reply('Confirm the category and location to run a map search.')
+    return find(place||c.place,sector||c.sector)
+  }
+  if(/who should|prioriti|best lead|where.*start|rank.*lead/.test(q)){
+    return reply(top?top.name+' looks easiest to research first. '+explain(top)+' I rank available evidence, names, sources and email readiness.':'Add prospects or check your follow-ups in Pipeline.')
+  }
+  if(/due|show.*pipeline/.test(q)){
+    const list=c.leads.filter(l=>active(l)&&due(l))
+    if(!list.length)return reply('No follow-ups are due. Set a date inside any prospect.')
+    go('Pipeline');filter='Due';render();messages.push({context:'Pipeline',text:'Showing '+list.length+' due now, earliest first.'});renderChat();return
+  }
+  if(/why.*(lead|prospect|this)/.test(q))return reply(p?explain(p):'Choose a prospect to see the supporting evidence.')
+  if(/tomorrow|remind me|schedule.*follow/.test(q)){
+    if(!action())return
+    if(p.stage==='Won')return reply('Won deals are excluded from reminders.')
+    const days=Number(q.match(/in (\d{1,3}) days?/)?.[1]||1)
+    p.due=O.today(days);O.change(p,null,'Reminder set for '+p.due);save();render()
+    return reply('Reminder set for '+p.due+' in Pipeline. No email is scheduled.')
+  }
+  if(/^(please )?(shortlist|add.*shortlist)/.test(q)){
+    if(!action())return
+    if(p.stage!=='New')return reply('The current stage is '+p.stage+'. You can change it in Follow-up & deal.')
+    O.change(p,'Shortlisted');save();render();return reply('Added to your shortlist.')
+  }
+  if(/^(write|draft|compose|make it|shorten|rewrite|create .*draft|follow[- ]up)/.test(q)&&(!state.ai||['write a draft','make it shorter','make it softer','write a follow-up'].includes(q))){
+    if(!action())return
+    const old=p.draft
+    write(/short/.test(q)?'short':/soft|friendl/.test(q)?'soft':/follow/.test(q)?'follow':'first')
+    return reply(old?'Compare the suggestion with your draft before accepting it.':'Your draft is ready to edit. Check the details and add your signature.')
+  }
+  if(/^(new campaign|create (a )?campaign|start (a )?campaign)/.test(q))return brief()
+  if(/^import/.test(q))return importDialog()
+  if(/verify|verification/.test(q))return reply('Install Sellbird in Connections and set up a verifier. Open a prospect with a work email and choose Verify address. Each check may use a credit.')
+  if(/^(send|email them|how does sending)/.test(q))return reply('I can prepare drafts. To send, verify the address, add the draft to review, then open the Sellbird outbox and approve it yourself.')
+  if(ready&&state.ai){
+    const pending={context,text:'Thinking…'}
+    messages.push(pending);renderChat()
+    try{
+      const history=messages.filter(m=>m.context===context&&m!==pending).slice(-7,-1).map(({user,text})=>({user:!!user,text}))
+      const result=await run('ask',{question:text,history,brief:{brand:c.brand,offer:c.offer,question:c.question,sector:c.sector,place:c.place},lead:p?{name:p.name,stage:p.stage,status:p.status,evidence:p.evidence,draft:p.draft}:null,count:c.leads.filter(active).length})
+      pending.text=result.answer
+    }catch(e){pending.text=e.message}
+    renderChat();return
+  }
+  reply('In guided mode I can find businesses, explain priorities, write drafts and set reminders. Try “Find plumbers in Anaheim, CA” or switch to AI chat in the mode menu for open questions.')
+}
+function mode(){
+  dialog('Chat with ALO','<h3>Guided mode</h3><p>Use built-in actions and draft templates on this device. Searches contact public map services.</p>'+btn('guided','Use guided mode','aqua')+
+    '<h3>AI chat with Sellbird</h3><p>For open questions, send your message, recent chat, campaign brief, selected business, evidence and draft to your configured model. This may consume your model allowance. Guided actions remain available.</p>'+btn(ready?'ai':'install',ready?'Enable AI chat':'Set up Sellbird','primary'))
+}
+function preventContact(p){
+  const sync=ready&&p.email&&!p.sample
+  dialog('Block this contact?','<p>'+esc(p.name)+' will be removed from active lists. '+(p.email?'This address will be blocked across local campaigns.':'This block applies to this record.')+'</p><p>'+(sync?'The address will also be added to Sellbird’s suppression list.':'Separately block any existing campaigns in your sending provider.')+' This cannot be undone here.</p>','Block contact',async()=>{
+    p.blocked=true
+    if(p.email&&!state.blocked.includes(p.email))state.blocked.push(p.email)
+    O.change(p,'Archived','Do not contact');save();render()
+    if(sync){
+      try{await run('suppress',{email:p.email})}
+      catch{throw Error('Blocked locally. Could not sync. Pause sending and add this address in Sellbird before resuming.')}
+    }
+    go();notify('Contact blocked.')
+  })
+}
+function help(){
+  dialog('Getting started','<h3>1. Choose your audience</h3><p>Use the campaign menu to describe your offer. Find leads by location or import a spreadsheet.</p><h3>2. Check the evidence</h3><p>Open a prospect and add a fact you can support. Ask ALO for a draft and edit it in place.</p><h3>3. Review before outreach</h3><p>Use Connections for research, verification, mail and replies. Log meetings and deal values in Pipeline. Local stages are manual.</p>'+link(github+'#readme','Setup and source code')+link('https://www.transformaiton.net/tools/tnet-outreach','TNet Outreach help page')+'<small>TNet Outreach 0.1.0 · AGPL-3.0-only · Includes work by Sellbird contributors.</small>')
+}
+async function handle(a,v){
+  const p=current()
+  switch(a){
+    case 'campaign':return campaigns()
+    case 'new':return brief()
+    case 'brief':return brief(true)
+    case 'switch':return switchTo(v)
+    case 'nav':return go(v)
+    case 'open':return go(tab==='Connections'?'Prospects':tab,v)
+    case 'back':return go(tab)
+    case 'close':return box.close()
+    case 'clear':return go(tab)
+    case 'filter':filter=filter===v?'':v;offset=0;return render()
+    case 'prev':case 'next':offset=Math.max(0,offset+(a==='next'?30:-30));render();return scrollTo(0,0)
+    case 'add':return leadForm()
+    case 'edit':return leadForm(p)
+    case 'block':return preventContact(p)
+    case 'shortlist':O.change(p,'Shortlisted');save();return render()
+    case 'write':return write()
+    case 'call':return callScript(p)
+    case 'improve':return improve(p)
+    case 'rewrite':return write(v)
+    case 'undo':p.draft=p.previous;delete p.previous;O.change(p,null,'Restored previous draft');save();return render()
+    case 'copy':
+      try{await navigator.clipboard.writeText('Subject: '+p.draft.subject+'\n\n'+p.draft.body);notify('Draft copied.')}
+      catch{$('body').select();notify('Copy the selected message using your keyboard.')}
+      return
+    case 'export':{
+      const rows=filtered().filter(l=>!blocked(l))
+      if(!rows.length)return notify('Blocked contacts are excluded from export.')
+      return download('outreach-'+O.today()+'.csv',O.csv(rows))
+    }
+    case 'pick':return box.querySelectorAll('[name=pick]').forEach(el=>el.checked=v==='yes')
+    case 'template':return download('contacts.csv','Company,Contact,Email,Phone,Website,City,Title,Source,Evidence,Notes\r\n')
+    case 'import':return importDialog()
+    case 'file':return $('file').click()
+    case 'find':return find()
+    case 'registry':return registryDialog()
+    case 'ask':return ask(v)
+    case 'mode':return mode()
+    case 'guided':case 'ai':state.ai=a==='ai'&&ready;messages=[];box.close();save();return renderChat()
+    case 'reset':messages=[];return renderChat()
+    case 'engine':case 'sync':case 'pause':case 'research':case 'queue':case 'verify':return engine(a,v,p)
+    case 'help':return help()
+    case 'install':return setup()
+    case 'owner':return progress('Opening owner dashboard','owner')
+    case 'startWorker':case 'stopWorker':
+      await progress(a==='startWorker'?'Checking live settings':'Stopping worker',a)
+      render();return
+    case 'update':return desktop?desktop.update():setup()
+  }
+}
+document.addEventListener('click',e=>{
+  const button=e.target.closest('button[data-act]')
+  if(button)handle(button.dataset.act,button.dataset.val).catch(error)
+})
+$('ask').onsubmit=e=>{
+  e.preventDefault()
+  const value=$('question').value
+  $('question').value='';ask(value).catch(error)
+}
+$('question').onkeydown=e=>{
+  if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('ask').requestSubmit()}
+}
+if(desktop)setInterval(()=>{
+  if($('workerStatus')&&!box.open&&($('workerStatus').textContent==='Running')!==desktop.running())render()
+},2000)
+render();save()

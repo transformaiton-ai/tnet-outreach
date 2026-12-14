@@ -1,0 +1,28 @@
+const test=require('node:test')
+const assert=require('node:assert/strict')
+const O=require('../app/core.js')
+const {newer}=require('../app/updater.cjs')
+test('normalizes addresses, blocks suppressed recipients and deduplicates within import',()=>{
+  const rows=O.parseCSV('Company,Email\nA,info@a.test\nB,INFO@A.TEST\nC,bad\nD,stop@a.test')
+  const r=O.preview(O.campaign(),rows,['stop@a.test'])
+  assert.deepEqual([r.accepted.length,r.skipped,r.invalid,r.excluded],[1,1,1,1])
+  assert.equal(O.preview({leads:r.accepted},rows,[]).skipped,2)
+})
+test('draft and notes survive CSV roundtrip, trust never transfers',()=>{
+  const p=O.lead({name:'A, B',contact:'Jo "Test"',note:'hello\nagain',email:'a@b.test'})
+  Object.assign(p,{draft:{subject:'Subject',body:'Hi!\n\nMessage'},status:'Verified',stage:'Meeting',value:123,due:O.today(1)})
+  const result=O.lead(O.parseCSV(O.csv([p]))[0])
+  for(const k of ['name','contact','note','draft','stage','value','due'])assert.deepEqual(result[k],p[k])
+  assert.equal(result.status,'Unchecked')
+})
+test('demo and external link safety',()=>{
+  assert.ok(O.demo().leads.every(p=>p.sample&&(!p.email||p.email.endsWith('.example'))))
+  assert.equal(O.url('javascript:alert(1)'),'')
+  assert.equal(O.url('file:///etc/passwd'),'')
+  assert.match(O.csv([{name:'=1+1'}]),/"'=1\+1"/)
+  assert.ok(newer('0.1.1','0.1.0'))
+})
+test('search rejects an unsupported category or radius',async()=>{
+  await assert.rejects(()=>O.search({sector:'Dentists',radius:-2,lat:0,lon:0}))
+  await assert.rejects(()=>O.registry({sector:'Unknown',city:'Test',state:'CA'}))
+})
