@@ -71,8 +71,10 @@ function error(e){
   else notify(e.message)
 }
 function dialog(title,body,submit,fn){
+  box.classList.remove('results')
   box.innerHTML='<div class="bar"><h2 id="title">'+esc(title)+'</h2><button type="button" data-act="close" aria-label="Close" class="flat">'+icon('close')+'</button></div><form id="form" class="flow">'+body+'<p hidden class="notice" id="error" role="alert"></p>'+(submit?'<div class="actions">'+btn('close','Cancel','flat')+'<button type="submit" class="primary">'+esc(submit)+'</button></div>':'')+'</form>'
   if(!box.open)box.showModal()
+  box.scrollTop=0
   const form=$('form')
   form.onsubmit=async e=>{
     e.preventDefault()
@@ -187,14 +189,14 @@ function render(){
 }
 
 function switchTo(id){
-  state.active=id;messages=[];save();go()
+  state.active=id;messages=[];lastSearch=null;save();go()
 }
 function campaigns(){
   dialog('Your campaigns',state.campaigns.map(c=>'<button type="button" class="tile" data-act="switch" data-val="'+c.id+'"><div>'+esc(c.name)+'<small>'+c.leads.length+' records · '+esc(c.brand||c.sector)+'</small></div>'+icon(c===campaign()?'check':'next')+'</button>').join('')+'<div class="actions">'+btn('new','New campaign','primary','add')+btn('brief','Edit current','flat','pen')+'</div>')
 }
-function brief(edit=false){
+function brief(edit=false,added=0){
   const c=edit?campaign():O.campaign()
-  dialog(edit?'Campaign brief':'Create a campaign','<div class="fields">'+field('Campaign name','name',c.name,'required maxlength="90" placeholder="Orange County contractors"',true)+
+  dialog(added?'You saved '+added+(added===1?' clinic':' clinics'):edit?'Campaign brief':'Create a campaign',(added?'<p>Tell ALO about your business for better drafts. You can also close this window and use Edit campaign later.</p>':'')+'<div class="fields">'+field('Campaign name','name',c.name,'required maxlength="90" placeholder="Orange County contractors"',true)+
     field('Business name','brand',c.brand,'maxlength="90"')+field('Your first name','sender',c.sender,'maxlength="60"')+
     '<label>Business category<select name="sector">'+options(Object.keys(O.industries),c.sector)+'</select></label>'+
     field('City and region','place',c.place,'maxlength="120" placeholder="Fountain Valley, CA"')+
@@ -237,14 +239,14 @@ function download(name,text){
   a.href=URL.createObjectURL(new Blob([text],{type:'text/csv;charset=utf-8'}))
   a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2200)
 }
-function destination(){
+function destination(request){
   if(!campaign().demo)return campaign()
-  const {place,sector}=campaign()
-  const c=O.campaign({place,sector,name:'My first campaign'})
+  const {place,sector}=request||campaign()
+  const c=O.campaign({place,sector,name:request?sector+' · '+place:'My first campaign'})
   state.campaigns.push(c);state.active=c.id;messages=[]
   return c
 }
-function preview(rows){
+function preview(rows,request){
   const c=campaign()
   const {accepted,skipped,invalid,excluded}=O.preview(c,rows,state.blocked)
   const limited=accepted.length>100
@@ -254,7 +256,7 @@ function preview(rows){
       const chosen=new Set(new FormData(form).getAll('pick'))
       const added=limited?accepted:accepted.filter(p=>chosen.has(p.id))
       if(!added.length)throw Error('Choose at least one prospect.')
-      destination().leads.push(...added);save();go();notify(added.length+' prospects added.')
+      destination(request).leads.push(...added);save();go();notify(added.length+' prospects added.')
       if(c.demo)brief(true)
     })
 }
@@ -271,36 +273,191 @@ $('file').onchange=async e=>{
     preview(O.parseCSV(await file.text()))
   }catch(e){error(e)}
 }
-function find(place=campaign().place,sector=campaign().sector){
-  dialog('Find local businesses','<div class="actions">'+btn('registry','US healthcare registry','aqua','search')+btn('engine','More providers','flat','external','discover')+'</div><h3>Search the map</h3><label>Business category<select name="sector">'+options(Object.keys(O.industries),sector)+'</select></label>'+
-    field('City and region','place',place,'required maxlength="120" placeholder="Fountain Valley, CA"')+
-    '<label>Radius<select name="radius"><option value="3">2 miles</option><option selected value="8">5 miles</option><option value="16">10 miles</option><option value="32">20 miles</option></select></label>'+
-    '<small>Free map data · Up to 80 businesses per request. Coverage varies by category.</small>'+link('https://www.openstreetmap.org/copyright','© OpenStreetMap contributors')+
-    '<div class="actions">'+btn('import','Import a list','flat','up')+'</div>','Check location',async(data,form)=>{
-      let points
-      try{points=await (desktop||O).locate(data.place)}
-      catch{throw Error('Could not reach the location service. Try again in the desktop app or import a CSV.')}
-      if(!points.length)throw Error('No matching city. Include a state or country.')
-      if(!box.open||form!==$('form'))return
-      dialog('Confirm your search','<p>'+esc(data.sector)+' within '+esc(data.radius)+' km of</p><label>Location<select name="index">'+points.map((p,i)=>'<option value="'+i+'">'+esc(p.name)+'</option>').join('')+'</select></label><small>Review the matches before adding them to your list.</small>','Search businesses',async(choice,form)=>{
-        const {lat,lon}=points[Number(choice.index)]
-        const rows=await (desktop||O).search({...data,lat,lon,radius:Number(data.radius)})
-        if(!rows.length)throw Error('No businesses found. Try a larger radius or another provider.')
-        if(box.open&&form===$('form'))preview(rows)
-      })
-    })
+let lastSearch=null
+function searchLinks(sector,place,allowRegistry=true){
+  return '<div class="actions">'+(allowRegistry&&O.specialties[sector]?btn('registry','US healthcare registry','small','people'):'')+
+    btn('import','Import a list','small','up')+btn('engine','More providers','flat','external','discover')+'</div>'
 }
-function registryDialog(){
-  const c=campaign(),parts=c.place.split(',').map(s=>s.trim())
+function find(place=lastSearch?.place??campaign().place,sector=lastSearch?.sector||campaign().sector,miles=lastSearch?.miles||5){
+  const radii=[2,5,10,20].map(n=>'<option value="'+n+'" '+(n===miles?'selected':'')+'>'+n+' miles</option>').join('')
+  dialog('Find leads','<label>Business category<select name="sector">'+options(Object.keys(O.industries),sector)+'</select></label>'+
+    field('City or county, state','place',place,'required maxlength="120" placeholder="Orange County, CA"')+
+    '<label>Search radius<select name="miles">'+radii+'</select></label>'+
+    '<div class="source-tip" id="searchTip"></div><div id="alternatives"></div>','Check location',async(data,form)=>{
+      const request={sector:data.sector,place:data.place.trim(),miles:Number(data.miles)}
+      if(!request.place)throw Error('Enter a city or county and state.')
+      lastSearch=request
+      let points
+      try{points=await (desktop||O).locate(request.place)}
+      catch{
+        if(box.open&&form===$('form'))return recovery(request,null,'I couldn’t check this location. Try a city and state, or use another source.')
+        return
+      }
+      if(!box.open||form!==$('form'))return
+      if(!points.length)throw Error('No matching location. Add a state or country and try again.')
+      confirmSearch(request,points)
+    })
+  function updateTip(){
+    const selected=$('form').elements.sector.value
+    $('searchTip').innerHTML=icon('search')+'<div>'+(selected==='Clinics'?'California clinics are available offline. Choose a county to search it in full or search by distance.':'I’ll confirm the location first. You choose which matches to keep.')+'</div>'
+    $('alternatives').innerHTML=searchLinks(selected,place)
+  }
+  $('form').elements.sector.onchange=updateTip
+  updateTip()
+}
+function confirmSearch(request,points){
+  const {sector,miles}=request
+  dialog('Confirm your search','<label>Location<select name="index">'+points.map((p,i)=>'<option value="'+i+'">'+esc(p.name)+'</option>').join('')+'</select></label>'+
+    '<div id="coverage" class="flow"></div>'+btn('find','Edit search','flat','back'),'Search businesses',async(choice,form)=>{
+      const point=points[Number(choice.index)]
+      const whole=choice.scope==='county'
+      const local=sector==='Clinics'&&point.state==='CA'
+      const source=choice.source||'map'
+      const details={...request,point,whole}
+      const visible=()=>box.open&&form===$('form')
+      if(local&&source==='directory'){
+        try{
+          const result=await O.clinicMatches(details)
+          if(!visible())return
+          if(result.rows.length)return clinicPreview(result,details)
+          return recovery(request,point,'No licensed clinics matched this area. Increase the radius or try another source.',points)
+        }catch{
+          if(visible())recovery(request,point,'The clinic directory could not open. Try the map or another source.',points)
+          return
+        }
+      }
+      const button=form.querySelector('[type=submit]')
+      button.textContent='Searching maps…'
+      const waiting=setTimeout(()=>{if(visible())button.textContent='Trying another map…'},9000)
+      let rows
+      try{
+        rows=await (desktop||O).search({...request,lat:point.lat,lon:point.lon})
+      }catch{
+        if(!visible())return
+        if(local){
+          const backup=await O.clinicMatches({...details,whole:false}).catch(()=>null)
+          if(backup?.rows.length&&visible())return clinicPreview(backup,{...details,whole:false},true)
+        }
+        if(visible())return recovery(request,point,'The maps are busy. Your location and filters are saved.',points)
+        return
+      }finally{clearTimeout(waiting)}
+      if(!visible())return
+      if(!rows.length)return recovery(request,point,'No matching businesses appeared on the map. Try a wider area or another source.',points)
+      preview(rows,request)
+    })
+  const form=$('form')
+  function update(){
+    const point=points[Number(form.elements.index.value)]
+    const local=sector==='Clinics'&&point.state==='CA'
+    const radius=esc(sector)+' within '+miles+' miles of '+esc(point.name.split(',')[0])+(point.county?'’s reference point':'')
+    $('coverage').innerHTML=(local?'<label>Search source<select name="source"><option value="directory">California clinic directory · Offline</option><option value="map">OpenStreetMap · Online</option></select></label>':'')+
+      (local&&point.county?'<label id="scopeLabel">Search area<select name="scope"><option value="radius">'+miles+' miles from the county reference point</option><option value="county">All of '+esc(point.county)+' County</option></select></label>':'')+
+      '<div class="source-tip" id="coverageInfo"></div><small id="providerInfo"></small>'
+    function scope(){
+      const offline=form.elements.source?.value==='directory'
+      if($('scopeLabel')){$('scopeLabel').hidden=!offline;form.elements.scope.disabled=!offline}
+      const all=offline&&form.elements.scope?.value==='county'
+      $('coverageInfo').innerHTML=icon('target')+'<span>'+(all?'All licensed clinics in '+esc(point.county)+' County. No radius limit.':radius+'.'+(point.county?' This circle may include nearby counties.':''))+'</span>'
+      $('providerInfo').innerHTML=offline?'Uses public California licensing records. You can review office numbers before adding them.':link('https://www.openstreetmap.org/copyright','© OpenStreetMap contributors · Up to 80 matches')
+      form.querySelector('[type=submit]').textContent=offline?'Find clinics':'Search businesses'
+    }
+    if(form.elements.source)form.elements.source.onchange=scope
+    if(form.elements.scope)form.elements.scope.onchange=scope
+    scope()
+  }
+  form.elements.index.onchange=update
+  update()
+}
+function recovery(request,point,message,points){
+  const {sector,place,miles}=request
+  const label=point?.name||place
+  const api='https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(sector+' near '+label)
+  dialog('Try another search route','<p class="notice">'+esc(message)+'</p><div class="evidence"><b>'+esc(sector)+' · '+miles+' miles</b><p>'+esc(label)+'</p></div>'+
+    (O.specialties[sector]?'<button type="button" class="aqua" id="registryRecovery">Search US healthcare by city</button><small>Choose a city and state. This registry uses city limits instead of a radius.</small>':'')+
+    link(api,'Look on Google Maps')+'<small>Opens your search in a separate tab. Use Add lead to save a business you find.</small>'+
+    '<div class="actions">'+btn('add','Add lead','small','add')+btn('import','Import CSV','small','up')+btn('find','Edit search','flat','pen')+'</div>',
+    'Try again',()=>points?confirmSearch(request,[point]):find(place,sector,miles))
+  if($('registryRecovery'))$('registryRecovery').onclick=()=>registryDialog({sector,place,point})
+}
+function clinicPreview(result,details,fallback=false){
+  const {point,miles,whole,sector,place}=details
+  const c=campaign(),selectedRows=new Set()
+  const label=whole?'All of '+point.county+' County':miles+' miles from '+point.name.split(',')[0]+(point.county?'’s reference point':'')
+  const siteCount=result.rows.length
+  const numbers=new Set(result.rows.filter(row=>row.phone).map(row=>row.phone))
+  const known=new Set(c.leads.filter(p=>p.phone).map(p=>p.phone.replace(/\D/g,'').slice(-10)))
+  const types=[...new Set(result.rows.map(row=>row.kind))].sort()
+  const fresh=c.demo||c.sector!==sector
+  dialog('Review clinics','<div class="resultSummary"><b>'+esc(label)+'</b><p>'+siteCount+' locations · '+numbers.size+' different office numbers</p></div>'+
+    (fallback?'<p class="notice">The map did not respond. These results come from the California clinic directory.</p>':'')+
+    '<div class="fields tight"><label>Show<select id="reachMode"><option value="phone" '+(numbers.size?'':'disabled')+'>One per office number</option><option value="all">All locations</option></select></label>'+
+    '<label>Clinic type<select id="clinicType"><option value="">All types</option>'+options(types)+'</select></label></div>'+
+    '<input type="search" id="clinicQuery" placeholder="Filter by clinic, city or ZIP" aria-label="Filter clinics">'+
+    '<div class="bar controls"><small id="clinicCount" role="status"></small><div class="actions">'+btn('five','Select first 5','small')+btn('none','Clear','flat')+'</div></div>'+
+    '<div class="checks flow clinicList" id="clinicRows"></div>'+
+    (!c.demo?'<label>Save to<select id="clinicDest"><option value="new" '+(fresh?'selected':'')+'>New campaign · Clinics</option><option value="current" '+(fresh?'':'selected')+'>'+esc(c.name)+'</option></select></label>':'<small>Selected clinics will go into a new campaign, separate from your practice examples.</small>')+
+    '<small class="credit">'+link(O.cdphURL,'California Department of Public Health')+' · '+esc(result.asOf)+' · Check details before calling.</small>',
+    'Add selected',()=>{
+      if(!selectedRows.size)throw Error('Select at least one location.')
+      const adding=result.rows.filter(row=>selectedRows.has(row.facilityId))
+      const create=c.demo||$('clinicDest')?.value==='new'
+      const target=create?O.campaign({name:'Clinics · '+point.name.split(',')[0],sector,place}):c
+      const {accepted,skipped}=O.preview(target,adding,state.blocked)
+      if(!accepted.length)throw Error('Those clinics are already in this campaign. Choose other locations.')
+      target.leads.push(...accepted)
+      if(create)state.campaigns.push(target)
+      switchTo(target.id)
+      notify(accepted.length+' added'+(skipped?' · '+skipped+' duplicates skipped':'')+'.')
+      if(create)brief(true,accepted.length)
+    })
+  box.classList.add('results')
+  const form=$('form'),submit=form.querySelector('[type=submit]')
+  submit.parentElement.insertAdjacentHTML('afterbegin',btn('find','Edit search','flat','pen'))
+  const rows=$('clinicRows')
+  let shown=[]
+  function count(){
+    submit.textContent=selectedRows.size?'Add '+selectedRows.size+(selectedRows.size===1?' clinic':' clinics'):'Add selected'
+    submit.disabled=!selectedRows.size
+    $('clinicCount').textContent=shown.length+' matches · '+selectedRows.size+' selected'
+  }
+  function list(event){
+    if(event&&['reachMode','clinicDest'].includes(event.target.id))selectedRows.clear()
+    const byPhone=$('reachMode').value==='phone',type=$('clinicType').value,q=O.norm($('clinicQuery').value),seen=new Set()
+    const existing=$('clinicDest')?.value==='current'
+    const selectedPhones=new Set(result.rows.filter(r=>selectedRows.has(r.facilityId)).map(r=>r.phone))
+    shown=result.rows.filter(r=>{
+      if(type&&r.kind!==type||q&&!O.norm([r.name,r.city,r.note,r.phone].join(' ')).includes(q))return false
+      if(!byPhone)return true
+      if(!r.phone||seen.has(r.phone)||selectedPhones.has(r.phone)&&!selectedRows.has(r.facilityId)||existing&&known.has(r.phone.replace(/\D/g,'')))return false
+      seen.add(r.phone);return true
+    })
+    rows.innerHTML=shown.map(r=>'<label class="clinic"><input type="checkbox" name="clinicPick" value="'+esc(r.facilityId)+'" '+(selectedRows.has(r.facilityId)?'checked':'')+'><span><b>'+esc(r.name)+'</b><small>'+esc(r.street+' · '+r.city)+'</small><small>'+esc(r.kind)+' · '+r.distance.toFixed(1)+' mi</small></span><b>'+esc(r.phone||'Research phone')+'</b></label>').join('')||'<p class="muted">No matches in this view. Try All locations or clear your filters.</p>'
+    rows.scrollTop=0;count()
+  }
+  for(const key of ['reachMode','clinicType','clinicQuery','clinicDest'])if($(key))$(key).oninput=list
+  rows.onchange=e=>{const t=e.target;t.checked?selectedRows.add(t.value):selectedRows.delete(t.value);count()}
+  for(const act of ['five','none'])form.querySelector('[data-act='+act+']').onclick=()=>{
+    if(act==='none'){selectedRows.clear();list();return}
+    rows.querySelectorAll('input').forEach((input,i)=>{input.checked=input.checked||i<5;if(input.checked)selectedRows.add(input.value)})
+    rows.scrollTop=0;count()
+  }
+  list()
+  box.scrollTop=0
+}
+function registryDialog(context={}){
+  const c=campaign(),parts=(context.place||c.place).split(',').map(s=>s.trim())
+  const sector=context.sector||c.sector
+  const area=context.point?.city||(/county$/i.test(parts[0])?'':parts[0])
+  const stateCode=context.point?.state||(parts[1]?.length===2?parts[1]:/^california$/i.test(parts[1])?'CA':'')
   dialog('US healthcare registry','<p>Look up active organizations by practice location. Verify office details and the public-facing name before you contact anyone.</p>'+
-    '<label>Practice type<select name="sector">'+options(Object.keys(O.specialties),c.sector)+'</select></label>'+
-    '<div class="fields">'+field('City','city',parts[0],'required maxlength="90"')+field('State code','state',parts[1]?.length===2?parts[1]:'','required maxlength="2" placeholder="CA"')+'</div>'+
+    '<label>Practice type<select name="sector">'+options(Object.keys(O.specialties),sector)+'</select></label>'+
+    '<div class="fields">'+field('City','city',area,'required maxlength="90"')+field('State code','state',stateCode,'required maxlength="2" placeholder="CA"')+'</div>'+
     '<small>CMS NPI Registry · First 80 matching records. Organization names and office numbers only. Listing does not indicate interest.</small>'+link('https://npiregistry.cms.hhs.gov/','NPI Registry'),
     'Search registry',async(data,form)=>{
       let rows
       try{rows=await (desktop||O).registry(data)}catch(e){throw Error(desktop?e.message:'Registry unavailable in this browser. Try the desktop version or check your search terms.')}
       if(!rows.length)throw Error('No active organizations matched this city and specialty.')
-      if(box.open&&form===$('form'))preview(rows)
+      if(box.open&&form===$('form'))preview(rows,{sector:data.sector,place:data.city+', '+data.state})
     })
 }
 function callScript(p){
@@ -440,12 +597,14 @@ async function ask(text){
   messages.push({user:true,text,context});messages=messages.slice(-50);renderChat()
   const action=()=>{if(p&&active(p))return true;reply('Open an active prospect first.');return false}
   if(/call script|call guide|what.*say.*phone/.test(q)&&p&&active(p))return callScript(p)
+  if(/^(?:show |start |take |replay )?(?:the |a )?(?:guided |quick )?(?:tour|tutorial|walkthrough)/.test(q))return startTour()
   if(/registry|npi/.test(q))return registryDialog()
   if(/^(find|look for|search|show me) /.test(q)&&!/draft|due|pipeline|shortlist/.test(q)){
     const sector=Object.keys(O.industries).find(k=>q.includes(k.toLowerCase().replace(/s$/,'')))
-    const place=text.split(/\s+(?:in|near|around)\s+/i)[1]?.replace(/[?.!]$/,'')
-    reply('Confirm the category and location to run a map search.')
-    return find(place||c.place,sector||c.sector)
+    const distance=text.match(/\b(20|10|5|2)\s*(?:mi|miles?)\b/i)
+    const place=text.match(/\bwithin\s+\d+\s+(?:miles?|mi)\s+of\s+(.+)$/i)?.[1]?.replace(/[?.!]$/,'')||text.split(/\s+(?:in|near|around|of)\s+/i)[1]?.replace(/\s+(?:within|in a)\s+.*$/i,'').replace(/[?.!]$/,'')
+    reply('Check the category and location, then review the results before saving.')
+    return find(place||c.place,sector||c.sector,Number(distance?.[1]||5))
   }
   if(/who should|prioriti|best lead|where.*start|rank.*lead/.test(q)){
     return reply(top?top.name+' looks easiest to research first. '+explain(top)+' I rank available evidence, names, sources and email readiness.':'Add prospects or check your follow-ups in Pipeline.')
@@ -508,7 +667,7 @@ function preventContact(p){
   })
 }
 function help(){
-  dialog('Getting started','<h3>1. Choose your audience</h3><p>Use the campaign menu to describe your offer. Find leads by location or import a spreadsheet.</p><h3>2. Check the evidence</h3><p>Open a prospect and add a fact you can support. Ask ALO for a draft and edit it in place.</p><h3>3. Review before outreach</h3><p>Use Connections for research, verification, mail and replies. Log meetings and deal values in Pipeline. Local stages are manual.</p>'+link(github+'#readme','Setup and source code')+link('https://www.transformaiton.net/tools/tnet-outreach','TNet Outreach help page')+'<small>TNet Outreach 0.1.0 · AGPL-3.0-only · Includes work by Sellbird contributors.</small>')
+  dialog('Getting started',btn('tour','Replay ALO’s five-step tour','aqua','help')+'<h3>1. Choose your audience</h3><p>Use the campaign menu to describe your offer. Find leads by location or import a spreadsheet.</p><h3>2. Check the evidence</h3><p>Open a prospect and add a fact you can support. Ask ALO for a draft and edit it in place.</p><h3>3. Review before outreach</h3><p>Use Connections for research, verification, mail and replies. Log meetings and deal values in Pipeline. Local stages are manual.</p>'+link(github+'#readme','Setup and source code')+link('https://www.transformaiton.net/tools/tnet-outreach','TNet Outreach help page')+'<small>TNet Outreach 0.2.0 · AGPL-3.0-only · Includes work by Sellbird contributors.</small>')
 }
 async function handle(a,v){
   const p=current()
@@ -547,13 +706,14 @@ async function handle(a,v){
     case 'import':return importDialog()
     case 'file':return $('file').click()
     case 'find':return find()
-    case 'registry':return registryDialog()
+    case 'registry':return registryDialog(Object.fromEntries(new FormData($('form'))))
     case 'ask':return ask(v)
     case 'mode':return mode()
     case 'guided':case 'ai':state.ai=a==='ai'&&ready;messages=[];box.close();save();return renderChat()
     case 'reset':messages=[];return renderChat()
     case 'engine':case 'sync':case 'pause':case 'research':case 'queue':case 'verify':return engine(a,v,p)
     case 'help':return help()
+    case 'tour':return startTour()
     case 'install':return setup()
     case 'owner':return progress('Opening owner dashboard','owner')
     case 'startWorker':case 'stopWorker':
@@ -578,3 +738,5 @@ if(desktop)setInterval(()=>{
   if($('workerStatus')&&!box.open&&($('workerStatus').textContent==='Running')!==desktop.running())render()
 },2000)
 render();save()
+
+if(!state.tourSeen&&!damaged)startTour()

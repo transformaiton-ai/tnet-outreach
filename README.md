@@ -1,6 +1,6 @@
 # TNet Outreach with ALO
 
-A desktop workspace from Transformaiton for prospect research, editable outreach drafts and follow-ups. This is the **0.1.0 pilot**. The first campaign contains fictional businesses. No live worker, mailbox, model account or paid service starts on install.
+A desktop workspace from Transformaiton for prospect research, editable outreach drafts and follow-ups. This is the **0.2.0 pilot**. The first campaign contains fictional businesses. No live worker, mailbox, model account or paid service starts on install.
 
 ## Install
 
@@ -11,6 +11,19 @@ Setup github.com/transformaiton-ai/tnet-outreach
 ```
 
 A setup request is a prompt to a coding assistant. To install directly from the [source ZIP](https://github.com/transformaiton-ai/tnet-outreach/archive/refs/heads/main.zip), extract the entire folder. On Windows 10 or 11 double-click **Setup-Windows.cmd**. On macOS or Linux run `bash install.sh` in the extracted directory. The installer uses the shared TNet Electron runtime with a checksum check on first download. The first run needs internet access. No admin rights or npm install are needed.
+
+## First run and replay
+
+ALO’s interactive five-step tour opens the first time you launch 0.2.0, including upgrades. Practice finding leads, reviewing a source, drafting with ALO, checking a draft before approval and setting a Pipeline reminder. Use **Skip tour** or Escape to dismiss. Reopen it from **Take a tour**, **Help** or by asking ALO for a tour. The practice example has its own temporary state. It sends no messages and makes no changes to your prospects.
+
+## Try the California clinic search
+
+Choose **Try the real search** at the end of the tour. You can also type “Find clinics within 20 miles of Orange County, CA” in ALO, or choose **Prospects → Find leads → Clinics**.
+
+1. Choose **Check location** and confirm the California clinic directory. Select **20 miles** for distance from the county’s Census reference point, or **All of Orange County** for a county-only list. A circle can cross county lines.
+2. Choose **Find clinics**. The default view groups by office number, with the closest match first. Use **All locations** for shared numbers and sites without a number. Filter by specialty, city or ZIP. Check individual records or choose **Select first 5**.
+3. Check where the selection will be saved. A search from the example campaign opens a new real campaign. With an existing campaign you can choose another destination. Add your selections, then complete your campaign brief or close it to continue later.
+4. Confirm current details, the public-facing name and the best contact at each clinic. The directory provides office numbers when available. It makes no claim of buyer interest, email validity or permission to contact anyone.
 
 ## Try it in five minutes
 
@@ -38,7 +51,9 @@ A setup request is a prompt to a coding assistant. To install directly from the 
 
 The workspace is a local JSON file under `~/.tnet-outreach` (Windows user profile on Windows). Back up that folder while the app and services are stopped. Protect the device and backup. The app does not add encryption to the workspace file. The default Sellbird home is the `sellbird` subfolder. Override only if needed with `SELLBIRD_HOME`. `TNET_OUTREACH_DATA` selects an alternative data root. Do not point the pilot at an active production workspace.
 
-Map searches send the selected place and area to Nominatim and Overpass for [OpenStreetMap contributor data](https://www.openstreetmap.org/copyright) under ODbL. Use occasional individual searches only. Public instances can be slow or offline. For high volume use a suitable provider through Sellbird. Healthcare search sends city, state and practice type to the [CMS NPI Registry](https://npiregistry.cms.hhs.gov/api-page) and shows up to 80 active organization matches. Neither source guarantees coverage, freshness, permission or buying interest.
+California location lookup works offline for exact named places and counties with a California state suffix. The bundled clinic directory uses the California Department of Public Health [Licensed and Certified Healthcare Facility Listing](https://publish.data.ca.gov/dataset/licensed-and-certified-healthcare-facility-listing) as of November 30, 2026 and the [US Census Bureau 2026 Gazetteer](https://www.census.gov/geographies/reference-files/time-series/geo/gazetteer-files.html). California clinic searches default to the directory. This is a dated subset of public licensing records. Facilities missing from it may still be operating. See NOTICE for attribution. Use `python scripts/refresh_directory.py new-cache-folder` with a fresh cache folder to regenerate the data from the published sources and rerun the tests before releasing.
+
+Outside the local directory, map searches send the selected place and area to Nominatim and Overpass for [OpenStreetMap contributor data](https://www.openstreetmap.org/copyright) under ODbL. Use occasional individual searches only. Public instances can be slow or offline. For high volume use a suitable provider through Sellbird. Healthcare search sends city, state and practice type to the [CMS NPI Registry](https://npiregistry.cms.hhs.gov/api-page) and shows up to 80 active organization matches. Neither source guarantees coverage, freshness, permission or buying interest.
 
 This pilot integrates the original dashboard and CLI. Some workflows still use Sellbird’s own interface, provider credentials, subscriptions, platform support or external infrastructure. There is no claim of full workflow testing, commercial readiness or lead conversion. This version has no shared team database. Use **Help** for setup and source information. The portfolio page follows pilot review.
 
@@ -50,7 +65,7 @@ For advanced commands use the installed **sellbird** launcher in `~/.tnet-outrea
 
 If engine setup fails, verify that Python is on PATH, that the Python venv module is installed, that GitHub and PyPI are reachable, and that there is room for dependencies. Retry from Connections. On Windows, when a restricted environment cannot start a desktop application, open the installed shortcut from your own Windows desktop. Keep credentials out of issue reports.
 
-Use Node 22 or later for `node --test tests/core.test.cjs`. With Playwright and Chrome available, run `node tests/ui.cjs` or set CHROME_BIN to a Chromium executable. Run `python -B tests/bridge_test.py -v` with the engine interpreter. Tests use a temporary Sellbird database and simulated provider responses. They send no mail.
+Use Node 22 or later for `node --test tests/core.test.cjs`. With Playwright and Chrome available, run `node tests/ui.cjs` and `node tests/guided.cjs` or set CHROME_BIN to a Chromium executable. The second test simulates both map providers being unavailable and checks desktop and narrow layouts. Run `python -B tests/bridge_test.py -v` with the engine interpreter. Tests use a temporary Sellbird database and simulated provider responses. They send no mail.
 
 ## Credits and source
 

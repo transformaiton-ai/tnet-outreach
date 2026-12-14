@@ -44,6 +44,7 @@ const Outreach=(()=>{
       if(Number.isFinite(Number(input.value)))p.value=Math.max(0,Number(input.value))
       if(input.body)p.draft={body:clean(input.body).slice(0,7000),subject:clean(input.subject).slice(0,180)}
     }
+    if(input.origin===cdphName&&/^\d+$/.test(input.facilityId))p.facilityId=input.facilityId
     p.email=norm(p.email)
     p.website=url(p.website)
     p.source=url(p.source)
@@ -68,7 +69,8 @@ const Outreach=(()=>{
   function duplicateKeys(p){
     const keys=[]
     if(p.email)keys.push('e:'+p.email)
-    if(!p.email||!p.contact)keys.push('c:'+norm(p.name)+'/'+norm(p.city))
+    if(p.facilityId)keys.push('facility:'+p.facilityId)
+    else if(!p.email||!p.contact)keys.push('c:'+norm(p.name)+'/'+norm(p.city))
     if(!p.email&&p.website)keys.push('w:'+host(p.website))
     return keys
   }
@@ -143,14 +145,37 @@ const Outreach=(()=>{
     const quoted=v=>'"'+String(v??'').replace(/^\s*[=+\-@]/,s=>"'"+s).replaceAll('"','""')+'"'
     return '\uFEFF'+[cols.map(k=>k==='name'?'company':k).join(','),...rows.map(p=>cols.map(k=>quoted(p[k]??p.draft?.[k])).join(','))].join('\r\n')
   }
-  const places=new Map()
+const places=new Map()
   let last=0
+  const directory=typeof module!=='undefined'?require('./clinics.js'):clinicDirectory
+  const cdphURL='https://publish.data.ca.gov/dataset/licensed-and-certified-healthcare-facility-listing'
+  const cdphName='California Department of Public Health'
+  function validLocation({lat,lon}){
+    return Number.isFinite(lat)&&Number.isFinite(lon)&&Math.abs(lat)<=90&&Math.abs(lon)<=180
+  }
+  function milesApart(a,b){
+    const rad=Math.PI/180
+    const d=Math.sin((b.lat-a.lat)*rad/2)**2+Math.cos(a.lat*rad)*Math.cos(b.lat*rad)*Math.sin((b.lon-a.lon)*rad/2)**2
+    return 7917.5226*Math.asin(Math.sqrt(Math.min(1,d)))
+  }
+  const keyPlace=v=>norm(v).replace(/[.]/g,'').normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+  async function localPoints(place,allowBare=false){
+    let text=keyPlace(place).replace(/,?\s+(?:us|usa|united states(?: of america)?)$/,'')
+    if(/^(oc|orange co)(?:,? (ca|california))?$/.test(text))text='orange county ca'
+    const key=text.replace(/,?\s+(?:ca|california)$/,'').trim()
+    if(!key||(!allowBare&&key===text))return []
+    const data=await directory()
+    return data.places.filter(([name])=>keyPlace(name)===key).map(([label,lat,lon])=>{
+      const county=/ County$/.test(label)
+      return {name:label+', California, United States',lat,lon,state:'CA',city:county?'':label,county:county?label.slice(0,-7):'',local:true}
+    })
+  }
   async function request(address,body){
-    const options={credentials:'omit',redirect:'error',signal:AbortSignal.timeout(body?65000:16000)}
-    if(typeof window==='undefined')options.headers={'User-Agent':'TNetOutreach/0.1 (https://www.transformaiton.net)'}
+    const options={credentials:'omit',redirect:'error',signal:AbortSignal.timeout(body?14500:13500)}
+    if(typeof window==='undefined')options.headers={'User-Agent':'TNetOutreach/0.2 (https://www.transformaiton.net)'}
     if(body){options.body=new URLSearchParams({data:body});options.method='POST'}
     const response=await fetch(address,options)
-    if(!response.ok)throw Error('Map service returned '+response.status)
+    if(!response.ok)throw Error('Service returned '+response.status)
     return response.json()
   }
   const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))
@@ -158,21 +183,55 @@ const Outreach=(()=>{
     place=clean(place).slice(0,120)
     if(places.has(place))return places.get(place)
     if(!place)throw Error('Add a city and region.')
+    const local=await localPoints(place).catch(()=>[])
+    if(local.length)return local
     await wait(Math.max(0,1100-(Date.now()-last)));last=Date.now()
-    const list=await request('https://nominatim.openstreetmap.org/search?'+new URLSearchParams({format:'jsonv2',limit:'4',q:place}))
-    const options=list.map(p=>({name:p.display_name,lat:Number(p.lat),lon:Number(p.lon)}))
-    if(options.length)places.set(place,options)
-    return options
+    try{
+      const list=await request('https://nominatim.openstreetmap.org/search?'+new URLSearchParams({format:'jsonv2',limit:'4',addressdetails:'1',q:place}))
+      const options=list.map(p=>{
+        const a=p.address||{}
+        const state=a['ISO3166-2-lvl4']?.match(/^US-([A-Z]{2})$/)?.[1]||(/, California, United States$/.test(p.display_name)?'CA':'')
+        const city=a.city||a.town||a.village||a.municipality||''
+        const county=!city&&p.addresstype==='county'?(a.county||p.name||'').replace(/ County$/,''):''
+        return {name:p.display_name,lat:Number(p.lat),lon:Number(p.lon),city,county,state}
+      }).filter(validLocation)
+      if(options.length){places.set(place,options);return options}
+    }catch{
+      const backup=await localPoints(place,true).catch(()=>[])
+      if(backup.length)return backup
+      throw Error('The location service is busy. Keep this search and try again, or choose another source below.')
+    }
+    return localPoints(place,true).catch(()=>[])
   }
-  // Adapted from Sellbird's OpenStreetMap collector, including mirror retry.
-  async function search({sector,place,radius,lat,lon}){
-    if(!Object.hasOwn(industries,sector)||![3,8,16,32].includes(radius)||!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)throw Error('Invalid search area.')
-    const clauses=industries[sector].map(t=>'nwr['+t+'](around:'+radius*1000+','+lat+','+lon+');').join('')
-    const query='[out:json][timeout:45];('+clauses+');out center 80;'
-    for(const endpoint of ['https://overpass-api.de/api/interpreter','https://overpass.private.coffee/api/interpreter']){
+  function titleCase(value){
+    return value.toLowerCase().replace(/(^|[\s./(-])([a-z])/g,(_,prefix,letter)=>prefix+letter.toUpperCase())
+      .replace(/\b(Uci|Ucla|Usc|Aids|Ucsd|Usa|Llc|Lp|Dds|Md|Choc|Fqhc|Chla|Uc)\b/g,w=>w.toUpperCase())
+  }
+  async function clinicMatches({point,miles,whole=false}){
+    if(!point||point.state!=='CA'||!validLocation(point)||![2,5,10,20].includes(miles)||whole&&!point.county)throw Error('Confirm a California location and radius.')
+    const data=await directory()
+    const rows=[]
+    for(const [lat,lon,id,name,kind,address,city,zip,county,number] of data.clinics){
+      const distance=milesApart(point,{lat,lon})
+      if(whole?norm(county)!==norm(point.county):distance>miles)continue
+      const phone=number?number.replace(/^(\d{3})(\d{3})(\d{4})$/,'($1) $2-$3'):''
+      const street=titleCase(address)
+      rows.push({name:titleCase(name),city:titleCase(city)+', CA',phone,origin:cdphName,source:cdphURL,
+        date:data.asOf,kind,distance,street,facilityId:id,
+        note:kind+' · '+street+', '+titleCase(city)+', CA '+zip+' · '+titleCase(county)+' County\nCDPH facility ID '+id+'. Confirm current details before contacting the office.'})
+    }
+    return {asOf:data.asOf,rows:rows.sort((a,b)=>a.distance-b.distance)}
+  }
+  // Two independent Overpass instances serve the same underlying map data.
+  async function search({sector,place,miles,lat,lon}){
+    if(!Object.hasOwn(industries,sector)||![2,5,10,20].includes(miles)||!validLocation({lat,lon}))throw Error('Invalid search area.')
+    const radius=Math.round(miles*1609.344)
+    const clauses=industries[sector].map(t=>'nwr["'+t.replace('=','"="')+'"](around:'+radius+','+lat+','+lon+');').join('')
+    const query='[out:json][timeout:12];('+clauses+');out center 80;'
+    for(const endpoint of ['https://overpass.private.coffee/api/interpreter','https://overpass-api.de/api/interpreter']){
       try{
         const data=await request(endpoint,query)
-        if(data.error||data.remark||!Array.isArray(data.elements))throw Error('Incomplete result')
+        if(data.error||data.remark||!Array.isArray(data.elements))continue
         return data.elements.filter(e=>e.tags?.name).map(({type,id,tags:t})=>{
           const mail=clean(t.email||t['contact:email']).split(/[;,]/)[0]
           return {name:t.name,city:[t['addr:city'],t['addr:state']].filter(Boolean).join(', ')||place,
@@ -180,9 +239,9 @@ const Outreach=(()=>{
             source:'https://www.openstreetmap.org/'+type+'/'+id,origin:'OpenStreetMap',
             note:[t['addr:housenumber'],t['addr:street']].filter(Boolean).join(' ')}
         })
-      }catch{await wait(2000)}
+      }catch{}
     }
-    throw Error('Both map services were unavailable. Try again later or use another discovery provider in Sellbird.')
+    throw Error('Map search is temporarily unavailable.')
   }
   const specialties={'Dentists':'Dentist','Clinics':'Clinic/Center','Pharmacies':'Pharmacy','Chiropractors':'Chiropractor','Optometrists':'Optometrist','Physical therapists':'Physical Therapist','Audiologists':'Audiologist','Podiatrists':'Podiatrist','Pediatricians':'Pediatrics','Psychologists':'Psychologist','Speech therapists':'Speech-Language Pathologist'}
   async function registry({sector,city,state}){
@@ -204,6 +263,6 @@ const Outreach=(()=>{
     }
     return output
   }
-  return {registry,specialties,id,stages,industries,today,norm,url,host,emailOK,campaign,lead,demo,preview,change,priority,draft,csv,parseCSV,locate,search}
+  return {cdphName,cdphURL,clinicMatches,localPoints,milesApart,registry,specialties,id,stages,industries,today,norm,url,host,emailOK,campaign,lead,demo,preview,change,priority,draft,csv,parseCSV,locate,search}
 })()
 if(typeof module!=='undefined')module.exports=Outreach

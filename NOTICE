@@ -35,3 +35,18 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+California clinic directory
+---------------------------
+California Department of Public Health, Licensed and Certified Healthcare Facility Listing,
+Licensed and Certified Healthcare Facility Locations. Data dated 2026-11-30.
+Source and terms: https://publish.data.ca.gov/dataset/licensed-and-certified-healthcare-facility-listing
+License as listed by California: Creative Commons Attribution (CC BY).
+Transformaiton selected currently open, active licensed clinics with coordinates, retained
+facility fields only, standardized names and office phone numbers, and compressed the list.
+The California Department of Public Health does not endorse this tool.
+
+U.S. Census Bureau, 2026 Gazetteer Files, California places and counties.
+https://www.census.gov/geographies/reference-files/time-series/geo/gazetteer-files.html
+Names and representative coordinates extracted for local matching and distance calculations.
+Geographic data and the licensing snapshot are independent of OpenStreetMap results.

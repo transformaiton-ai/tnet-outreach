@@ -23,8 +23,11 @@
 <form id="ask"><textarea maxlength="2000" rows="2" id="question" placeholder="Ask about a lead or tell me what to do…" aria-label="Message ALO"></textarea><button id="send" aria-label="Ask ALO" data-icon="send"></button></form>
 </aside>
 </main>
-<footer><a href="https://www.transformaiton.net/" target="_blank" rel="noopener"><img src="brand.png" alt="Transformaiton">transformaiton.net</a><span id="saved">Saved on this device</span><div class="actions"><button data-act="update" class="flat">Update to latest</button><button class="flat" data-act="help"><span data-icon="help"></span>Help</button></div></footer>
+<footer><a href="https://www.transformaiton.net/" target="_blank" rel="noopener"><img src="brand.png" alt="Transformaiton">transformaiton.net</a><span id="saved">Saved on this device</span><div class="actions"><button data-act="tour" class="flat">Take a tour</button><button data-act="update" class="flat">Update to latest</button><button class="flat" data-act="help"><span data-icon="help"></span>Help</button></div></footer>
+<dialog id="tour" aria-labelledby="tourHeading"></dialog>
 <dialog id="box" aria-labelledby="title"></dialog><input type="file" id="file" accept=".csv,.tsv" hidden><div id="toast" role="status" hidden></div>
+<script src="clinics.js"></script>
 <script src="core.js"></script>
+<script src="tour.js"></script>
 <script src="ui.js"></script>
 </body></html>

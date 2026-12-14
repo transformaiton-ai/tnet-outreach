@@ -21,6 +21,7 @@ async function exercise(browser,filename,pilot=false){
   }
   await page.goto(pathToFileURL(filename).href)
   await page.evaluate(()=>document.fonts.ready)
+  await page.click('#tour [data-tour=close]')
   assert.equal(await count(),4)
   await narrow()
   await first()
@@ -72,6 +73,7 @@ async function exercise(browser,filename,pilot=false){
   assert.match(await page.textContent('#form'),/1 blocked/)
   await click('close')
   await page.route('https://nominatim.openstreetmap.org/**',r=>r.fulfill({json:[{display_name:'Irvine',lat:'33',lon:'-117'}]}))
+  await page.route('https://overpass.private.coffee/**',r=>r.fulfill({status:503,body:'unavailable'}))
   await page.route('https://overpass-api.de/**',r=>r.fulfill({json:{elements:[{type:'node',id:1,tags:{name:'Fixture',website:'https://demo.example'}}]}}))
   await chat('Find dentists in Irvine, CA')
   assert.equal(await page.inputValue('[name=place]'),'Irvine, CA')
