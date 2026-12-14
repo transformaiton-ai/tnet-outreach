@@ -2,6 +2,8 @@
 
 A desktop workspace from Transformaiton for prospect research, editable outreach drafts and follow-ups. This is the **0.2.0 pilot**. The first campaign contains fictional businesses. No live worker, mailbox, model account or paid service starts on install.
 
+[Preview a local search](media/preview.gif) · [Watch ALO draft a message](media/alo.gif)
+
 ## Install
 
 In Claude Code or Codex with access to your own desktop, enter
@@ -25,6 +27,8 @@ Choose **Try the real search** at the end of the tour. You can also type “Find
 3. Check where the selection will be saved. A search from the example campaign opens a new real campaign. With an existing campaign you can choose another destination. Add your selections, then complete your campaign brief or close it to continue later.
 4. Confirm current details, the public-facing name and the best contact at each clinic. The directory provides office numbers when available. It makes no claim of buyer interest, email validity or permission to contact anyone.
 
+![ALO searches the offline California clinic directory and saves five locations to a campaign](media/preview.gif)
+
 ## Try it in five minutes
 
 1. Open **Prospects** and choose an example. Ask ALO to **Write a draft**, **Make it shorter** and **Follow up tomorrow**. Try undo and edit a sentence yourself.
@@ -34,6 +38,13 @@ Choose **Try the real search** at the end of the tour. You can also type “Find
 5. Review drafts and log follow-ups, replies, meetings, won business and value in **Pipeline**. Local stages are manual. For a pilot, compare qualified replies, attended meetings and won revenue per 100 distinct businesses contacted. Keep a record of opt-outs and bounces. Establish a baseline before increasing volume.
 
 **Import** accepts CSV or tab-delimited text with a header, up to 5,000 rows and 5 MB per file. Suggested columns are Company, Contact, Title, Email, Website, City, Phone, Source, Evidence and Notes. Import previews check duplicates within a campaign. Export covers filtered rows, including local drafts and stages. Reimported email status always starts unchecked. Export excludes blocked contacts and is not a backup of opt-outs, settings, history or review queue state.
+
+<details>
+<summary>Watch ALO shorten a draft and set a reminder in the example campaign</summary>
+
+![Reviewing the draft for a fictional practice and adding a follow-up to Pipeline](media/alo.gif)
+
+</details>
 
 ## Connect the engine
 
