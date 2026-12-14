@@ -2,7 +2,7 @@
 
 A desktop workspace from Transformaiton for prospect research, editable outreach drafts and follow-ups. This is the **0.2.0 pilot**. The first campaign contains fictional businesses. No live worker, mailbox, model account or paid service starts on install.
 
-[Preview a local search](media/preview.gif) · [Watch ALO draft a message](media/alo.gif)
+[Download the 57-second narrated demo (MP4)](https://github.com/transformaiton-ai/tnet-outreach/raw/refs/heads/main/media/demo.mp4) · [Preview a local search](media/preview.gif) · [Watch ALO draft a message](media/alo.gif)
 
 ## Install
 
