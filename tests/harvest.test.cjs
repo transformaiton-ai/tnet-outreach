@@ -155,3 +155,137 @@ test('contact submitter skips CAPTCHA and no-message forms without claiming succ
     html:'<form><input type="email" name="email"></form>'})
   assert.deepEqual([noMessage.ok,noMessage.status,noMessage.reason],[false,'skipped','No message box'])
 })
+
+test('parses pasted and CSV website lists into normalized sites',()=>{
+  assert.deepEqual(H.parseSiteList('https://www.coldwellbanker.com/, example.com\nbroker.example.org/agents; https://www.coldwellbanker.com/'),
+    ['https://www.coldwellbanker.com/','https://example.com/','https://broker.example.org/agents'])
+  const csv=['Website,Company,Email',
+    'https://www.coldwellbanker.com/,Coldwell Banker,info@coldwellbanker.com',
+    '"example.com",Example,',
+    'broker.example.org/agents,Broker,',
+    'not a url,Nope,',
+    'https://www.coldwellbanker.com/,Duplicate,'].join('\n')
+  assert.deepEqual(H.parseSiteList(csv),
+    ['https://www.coldwellbanker.com/','https://example.com/','https://broker.example.org/agents'])
+  assert.deepEqual(H.parseSiteList(['coldwellbanker.com','https://example.com/path']),
+    ['https://coldwellbanker.com/','https://example.com/path'])
+  assert.deepEqual(H.parseSiteList(''),[])
+  assert.deepEqual(H.parseSiteList('websites.csv, version 3.5, hello'),[])
+})
+
+test('parses robots sitemap lines and sitemap documents',()=>{
+  assert.deepEqual(H.parseRobotsSitemaps(
+    'User-agent: *\nSitemap: https://broker.com/sitemapindex-agents.xml\nSitemap: https://broker.com/sitemapindex-listings.xml\nDisallow: /admin'),
+    ['https://broker.com/sitemapindex-agents.xml','https://broker.com/sitemapindex-listings.xml'])
+  const index=H.extractSitemapUrls(`<?xml version="1.0"?><sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+    <sitemap><loc>https://broker.com/sitemap-agents-ca.xml</loc></sitemap>
+    <sitemap><loc>https://broker.com/sitemap-agents-ny.xml</loc></sitemap></sitemapindex>`)
+  assert.equal(index.index,true)
+  assert.deepEqual(index.urls,['https://broker.com/sitemap-agents-ca.xml','https://broker.com/sitemap-agents-ny.xml'])
+  const urlset=H.extractSitemapUrls(`<urlset><url><loc>https://broker.com/ca/san-diego/agents/jane-doe/aid-AAA</loc></url>
+    <url><loc>https://broker.com/ca/san-diego/agents/jane-doe/aid-AAA</loc></url></urlset>`)
+  assert.equal(urlset.index,false)
+  assert.deepEqual(urlset.urls,['https://broker.com/ca/san-diego/agents/jane-doe/aid-AAA'])
+  assert.deepEqual(H.extractSitemapUrls('https://broker.com/a\nhttps://broker.com/b\nnot a url'),
+    {index:false,urls:['https://broker.com/a','https://broker.com/b']})
+})
+
+test('discovers directory patterns and derives city pages at scale',()=>{
+  const urls=[
+    'https://broker.com/ca/san-diego/agents/jane-doe/aid-AAA111',
+    'https://broker.com/ca/san-diego/agents/john-roe/aid-BBB222',
+    'https://broker.com/ny/plattsburgh-town/agents/amy-poe/aid-CCC333',
+    'https://broker.com/city/ca/san-diego/agents',
+    'https://broker.com/about'
+  ]
+  const patterns=H.discoverPatterns(urls)
+  const profiles=patterns.find(p=>p.template.includes('/{state}/{city}/agents/'))
+  assert.equal(profiles.count,3)
+  assert.deepEqual(profiles.states,['CA','NY'])
+  assert.deepEqual(profiles.cities,['plattsburgh-town','san-diego'])
+  assert.deepEqual(H.deriveDirectoryPages(urls).sort(),[
+    'https://broker.com/city/ca/san-diego/agents',
+    'https://broker.com/city/ny/plattsburgh-town/agents'
+  ])
+  assert.equal(H.scoreSiteUrl('https://broker.com/city/ca/san-diego/agents'),150)
+  assert.equal(H.scoreSiteUrl('https://broker.com/ca/san-diego/agents/jane-doe/aid-AAA111'),90)
+  assert.equal(H.scoreSiteUrl('https://broker.com/contact'),80)
+  assert.equal(H.scoreSiteUrl('https://broker.com/property/123-main-st'),1)
+  assert.equal(H.scoreSiteUrl('https://broker.com/logo.png'),-1)
+})
+
+function deepFixture(){
+  const agent=(name,email,phone)=>`<script>{"fullName":"${name}","emailAddress":"${email}","cellPhoneNumber":"${phone}"}</script>`
+  const pages=new Map([
+    ['https://broker.com/','<title>Broker</title><a href="/contact">Contact</a><a href="https://elsewhere.example.net/agents">Partner</a>'],
+    ['https://broker.com/robots.txt','User-agent: *\nSitemap: https://broker.com/sitemapindex-agents.xml\nSitemap: https://broker.com/sitemapindex-listings.xml'],
+    ['https://broker.com/sitemapindex-agents.xml',`<sitemapindex>
+      <sitemap><loc>https://broker.com/sitemap-agents-ca.xml</loc></sitemap>
+      <sitemap><loc>https://broker.com/sitemap-agents-ny.xml</loc></sitemap></sitemapindex>`],
+    ['https://broker.com/sitemap-agents-ca.xml',`<urlset>
+      <url><loc>https://broker.com/ca/san-diego/agents/jane-doe/aid-AAA111</loc></url>
+      <url><loc>https://broker.com/ca/san-diego/agents/john-roe/aid-BBB222</loc></url>
+      <url><loc>https://broker.com/ca/los-angeles/agents/amy-poe/aid-CCC333</loc></url>
+      <url><loc>https://elsewhere.example.net/ca/san-diego/agents/eve/aid-DDD444</loc></url>
+      <url><loc>https://broker.com/property/123-main-st</loc></url></urlset>`],
+    ['https://broker.com/sitemap-agents-ny.xml',`<urlset>
+      <url><loc>https://broker.com/ny/plattsburgh-town/agents/kim-fox/aid-EEE555</loc></url></urlset>`],
+    ['https://broker.com/city/ca/san-diego/agents','<title>Broker San Diego</title>'+
+      agent('Jane Doe','jane.doe@broker.com','+16198720101')+agent('John Roe','john.roe@broker.com','+16198720102')],
+    ['https://broker.com/city/ca/los-angeles/agents','<title>Broker Los Angeles</title>'+
+      agent('Amy Poe','amy.poe@broker.com','+12138720103')],
+    ['https://broker.com/city/ny/plattsburgh-town/agents','<title>Broker Plattsburgh</title>'+
+      agent('Kim Fox','kim.fox@broker.com','+15188720104')],
+    ['https://broker.com/ca/san-diego/agents/jane-doe/aid-AAA111','<title>Jane Doe</title>'+agent('Jane Doe','jane.doe@broker.com','+16198720101')],
+    ['https://broker.com/ca/san-diego/agents/john-roe/aid-BBB222','<title>John Roe</title>'+agent('John Roe','john.roe@broker.com','+16198720102')],
+    ['https://broker.com/ca/los-angeles/agents/amy-poe/aid-CCC333','<title>Amy Poe</title>'+agent('Amy Poe','amy.poe@broker.com','+12138720103')],
+    ['https://broker.com/ny/plattsburgh-town/agents/kim-fox/aid-EEE555','<title>Kim Fox</title>'+agent('Kim Fox','kim.fox@broker.com','+15188720104')],
+    ['https://broker.com/contact','<title>Contact Broker</title><a href="mailto:info@broker.com">info@broker.com</a>']
+  ])
+  const fetched=[]
+  const fetchImpl=async url=>{
+    fetched.push(url)
+    return response(pages.get(url)||'missing',pages.has(url)?200:404,url)
+  }
+  return {pages,fetched,fetchImpl}
+}
+
+test('deep crawl: seed → robots → sitemap index → city pages, deduped, on-domain only',async()=>{
+  const {fetched,fetchImpl}=deepFixture()
+  const events=[]
+  const summary=await H.runHarvest({
+    mode:'sites',sites:'broker.com',limit:0,pageBudget:50,delay:0,concurrency:1,fetchImpl
+  },event=>events.push(event))
+  assert.equal(summary.mode,'sites')
+  assert.deepEqual(summary.rows.map(r=>r.email).sort(),[
+    'amy.poe@broker.com','info@broker.com','jane.doe@broker.com','john.roe@broker.com','kim.fox@broker.com'
+  ])
+  assert.equal(summary.rows.find(r=>r.email==='jane.doe@broker.com').phone,'(619) 872-0101')
+  assert.equal(summary.rows.find(r=>r.email==='jane.doe@broker.com').name,'Jane Doe')
+  // Listing sitemaps and off-domain pages are never fetched.
+  assert.ok(!fetched.some(url=>url.includes('listings')))
+  assert.ok(!fetched.some(url=>url.includes('elsewhere.example.net')))
+  // City directory pages are read before individual profiles.
+  assert.ok(fetched.indexOf('https://broker.com/city/ca/san-diego/agents')<
+    fetched.indexOf('https://broker.com/ca/san-diego/agents/jane-doe/aid-AAA111'))
+  assert.ok(events.some(e=>e.type==='status'&&/Directory pattern/.test(e.message)))
+  assert.equal(events.at(-1).type,'done')
+})
+
+test('deep crawl honors the result limit and STOP',async()=>{
+  const first=deepFixture()
+  const limited=await H.runHarvest({
+    mode:'sites',sites:['https://broker.com/'],limit:2,pageBudget:50,delay:0,concurrency:1,fetchImpl:first.fetchImpl
+  })
+  assert.equal(limited.found,2)
+  const run=H.createHarvestRun({mode:'sites',sites:'broker.com',delay:0,
+    fetchImpl:(url,options)=>new Promise((_,reject)=>{
+      options.signal.addEventListener('abort',()=>reject(options.signal.reason),{once:true})
+    })})
+  setTimeout(()=>run.stop(),20)
+  const stopped=await run.promise
+  assert.equal(stopped.stopped,true)
+  assert.equal(stopped.found,0)
+  await assert.rejects(()=>H.runHarvest({mode:'sites',sites:'',delay:0,fetchImpl:first.fetchImpl}),
+    /Paste at least one website/)
+})
