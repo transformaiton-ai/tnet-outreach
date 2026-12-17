@@ -1,6 +1,6 @@
 # TNet Outreach with ALO
 
-A desktop workspace from Transformaiton for prospect research, editable outreach drafts and follow-ups. This is the **0.4.0 pilot**. The first campaign contains fictional businesses. No live worker, mailbox, model account or paid service starts on install.
+A desktop workspace from Transformaiton for prospect research, editable outreach drafts and follow-ups. This is the **0.4.1 pilot**. The first campaign contains fictional businesses. No live worker, mailbox, model account or paid service starts on install.
 
 [Download the 57-second narrated demo (MP4)](https://github.com/transformaiton-ai/tnet-outreach/raw/refs/heads/main/media/demo.mp4) · [Preview a local search](media/preview.gif) · [Watch ALO draft a message](media/alo.gif)
 
@@ -60,7 +60,7 @@ Google often blocks automated search quickly. If that happens, TNet says so plai
 
 ### From websites
 
-Paste a list of websites — separated by commas or new lines — or upload a CSV list, and ALO captures every published email and phone number on those websites. It stays on the sites you provide. For each one it reads `robots.txt` and the sitemaps the site publishes to map the whole directory, then crawls agents, offices, team, locations and contact pages in every city and state the site lists. When profile URLs follow a pattern such as `/ca/san-diego/agents/jane-doe/aid-…`, ALO also opens the matching city directory page (`/city/ca/san-diego/agents`), which carries many contacts at once. Property-listing sitemaps are skipped so homes for sale do not flood the queue.
+Paste a list of websites — separated by commas or new lines — or upload a CSV list, and ALO captures every published email and phone number on those websites. It stays on the sites you provide. For each one it reads `robots.txt` and the sitemaps the site publishes to map the whole directory, then crawls agents, offices, team, locations and contact pages in every city and state the site lists. When profile URLs follow a pattern such as `/ca/san-diego/agents/jane-doe/aid-…`, ALO also opens the matching city directory page (`/city/ca/san-diego/agents`), which carries many contacts at once. Property-listing sitemaps and listing-pattern pages (such as `/homes-for-sale/…` and city `…-real-estate/condos` routes) are skipped so homes for sale do not flood the queue, while agent, office, team, directory, contact and about pages still crawl. The waiting queue is capped for low-priority pages, and if 500 pages in a row produce no new contacts ALO drops the low-priority queue and skips ahead to directory pages.
 
 One large directory website can produce thousands of contacts and take a long time to crawl completely. Set a result limit or a page limit, or leave the result limit at `0` and press **STOP** when you have enough; results stream into the live counter and list either way, and you can export CSV or **Save as list** at any point. The same pacing applies: at most four requests at a time, a small delay between requests to the same host, a roughly 15-second page timeout, and pages over 3 MB skipped (sitemap files up to 12 MB). Published does not mean verified or permission to contact someone.
 
