@@ -44,3 +44,21 @@ test('county scope, miles, facility identities and an unrelated state',async()=>
   assert.ok(Math.abs(O.milesApart({lat:0,lon:0},{lat:0,lon:1})-69.09)<0.02)
   await assert.rejects(()=>O.clinicMatches({point:{...point,state:'FL'},miles:20}))
 })
+test('run progress prefers the result limit, then pages, then indeterminate',()=>{
+  assert.deepEqual(O.runProgress({found:250,limit:1000,pages:10,pageBudget:500}),{fraction:.25,basis:'limit'})
+  assert.deepEqual(O.runProgress({found:1500,limit:1000}),{fraction:1,basis:'limit'})
+  assert.deepEqual(O.runProgress({found:37,limit:0,pages:120,pageBudget:500}),{fraction:.24,basis:'pages'})
+  assert.deepEqual(O.runProgress({found:37,limit:0,pages:600,pageBudget:500}),{fraction:1,basis:'pages'})
+  assert.deepEqual(O.runProgress({found:37,limit:0,pages:10,pageBudget:0}),{fraction:null,basis:'indeterminate'})
+  assert.deepEqual(O.runProgress(),{fraction:null,basis:'indeterminate'})
+})
+test('run stall warning fires after 5 minutes without a counter increase',()=>{
+  const start=1000000,stallMs=5*60*1000
+  assert.equal(O.runStalled({running:true,lastIncreaseAt:start,now:start+stallMs-1}),false)
+  assert.equal(O.runStalled({running:true,lastIncreaseAt:start,now:start+stallMs}),true)
+  // A new find resets lastIncreaseAt, so the warning clears.
+  assert.equal(O.runStalled({running:true,lastIncreaseAt:start+stallMs,now:start+stallMs+1000}),false)
+  // Never warn when the run is not active or has not started.
+  assert.equal(O.runStalled({running:false,lastIncreaseAt:start,now:start+stallMs*2}),false)
+  assert.equal(O.runStalled({running:true,lastIncreaseAt:0,now:start+stallMs*2}),false)
+})
