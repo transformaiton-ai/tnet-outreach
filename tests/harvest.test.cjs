@@ -307,7 +307,6 @@ test('listing-pattern URLs are skipped while directory pages are kept',()=>{
     'https://broker.com/mls/123456',
     'https://broker.com/sold/austin',
     'https://broker.com/open-houses/austin',
-    'https://broker.com/austin-tx-real-estate/',
     'https://broker.com/agents/jane-doe/listings'
   ]
   for(const url of skipped){
@@ -316,6 +315,9 @@ test('listing-pattern URLs are skipped while directory pages are kept',()=>{
   }
   const kept=[
     'https://www.remax.com/usa/en/real-estate-agents',
+    'https://www.exprealty.com/durham-ca-real-estate/agents',
+    'https://www.exprealty.com/durham-ca-real-estate/',
+    'https://broker.com/austin-tx-real-estate/',
     'https://www.compass.com/agents/',
     'https://broker.com/city/ca/san-diego/agents',
     'https://broker.com/ca/san-diego/agents/jane-doe/aid-AAA111',
@@ -330,6 +332,50 @@ test('listing-pattern URLs are skipped while directory pages are kept',()=>{
     assert.equal(H.isListingUrl(url),false,url)
     assert.ok(H.scoreSiteUrl(url)>=55,url)
   }
+})
+
+test('area/address sitemaps queue city and agent pages but not listing children',async()=>{
+  // eXp-style regression: area-pages/address-pages sitemap indexes are
+  // directory sitemaps, and the city routes inside them must queue even
+  // though their segments end in "-real-estate".
+  assert.equal(H.isListingSitemapUrl('https://www.exprealty.com/sitemap-area-pages.xml'),false)
+  assert.equal(H.isListingSitemapUrl('https://www.exprealty.com/sitemap-address-pages.xml'),false)
+  assert.equal(H.isListingSitemapUrl('https://broker.com/sitemapindex-listings.xml'),true)
+  assert.equal(H.isListingSitemapUrl('https://broker.com/sitemap-properties.xml'),true)
+  const agent=(name,email,phone)=>`<script>{"fullName":"${name}","emailAddress":"${email}","cellPhoneNumber":"${phone}"}</script>`
+  const pages=new Map([
+    ['https://broker.com/','<title>Broker</title>'],
+    ['https://broker.com/robots.txt','User-agent: *\nSitemap: https://broker.com/sitemap-area-pages.xml\nSitemap: https://broker.com/sitemap-address-pages.xml'],
+    ['https://broker.com/sitemap-area-pages.xml',`<sitemapindex>
+      <sitemap><loc>https://broker.com/sitemap-area-pages-ca.xml</loc></sitemap></sitemapindex>`],
+    ['https://broker.com/sitemap-address-pages.xml',`<sitemapindex>
+      <sitemap><loc>https://broker.com/sitemap-address-pages-ca.xml</loc></sitemap></sitemapindex>`],
+    ['https://broker.com/sitemap-area-pages-ca.xml',`<urlset>
+      <url><loc>https://broker.com/durham-ca-real-estate/</loc></url>
+      <url><loc>https://broker.com/durham-ca-real-estate/agents</loc></url>
+      <url><loc>https://broker.com/durham-ca-real-estate/condos</loc></url></urlset>`],
+    ['https://broker.com/sitemap-address-pages-ca.xml',`<urlset>
+      <url><loc>https://broker.com/chico-ca-real-estate/</loc></url>
+      <url><loc>https://broker.com/chico-ca-real-estate/homes-for-sale</loc></url></urlset>`],
+    ['https://broker.com/durham-ca-real-estate/','<title>Durham</title>'+
+      agent('Jane Doe','jane.doe@broker.com','+19198720101')],
+    ['https://broker.com/durham-ca-real-estate/agents','<title>Durham agents</title>'+
+      agent('John Roe','john.roe@broker.com','+19198720102')],
+    ['https://broker.com/chico-ca-real-estate/','<title>Chico</title>'+
+      agent('Amy Poe','amy.poe@broker.com','+15308720103')]
+  ])
+  const fetched=[]
+  const summary=await H.runHarvest({
+    mode:'sites',sites:'broker.com',limit:0,pageBudget:50,delay:0,concurrency:1,
+    fetchImpl:async url=>{fetched.push(url);return response(pages.get(url)||'missing',pages.has(url)?200:404,url)}
+  })
+  assert.deepEqual(summary.rows.map(r=>r.email).sort(),
+    ['amy.poe@broker.com','jane.doe@broker.com','john.roe@broker.com'])
+  assert.ok(fetched.includes('https://broker.com/durham-ca-real-estate/'))
+  assert.ok(fetched.includes('https://broker.com/durham-ca-real-estate/agents'))
+  assert.ok(fetched.includes('https://broker.com/chico-ca-real-estate/'))
+  assert.ok(!fetched.some(url=>url.includes('/condos')))
+  assert.ok(!fetched.some(url=>url.includes('homes-for-sale')))
 })
 
 test('deep crawl queue cap drops low-priority pages but keeps agent pages',async()=>{
