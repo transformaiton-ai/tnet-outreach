@@ -392,10 +392,11 @@ function listingSegment(segment){
   if(/(?:^|-)for-(?:sale|rent)(?:-|$)/.test(segment))return true
   if(/(?:^|-)mls-(?:listings?|properties|homes?)(?:-|$)/.test(segment))return true
   if(/^(?:sold-homes?|sold-properties|sold-listings?|recently-sold)$/.test(segment))return true
-  // City listing routes such as /durham-ca-real-estate/condos and
-  // /austin-real-estate/. A later directory/contact/about segment protects
-  // brokerage pages such as /smith-real-estate/about (handled by caller).
-  if(/-real-estate$/.test(segment)&&segment!=='real-estate')return true
+  // Do not skip city/area routes merely because a segment ends in
+  // "-real-estate" (for example /durham-ca-real-estate/ or
+  // /durham-ca-real-estate/agents): on some brokerages those are the
+  // contact-bearing directory pages. True listing child segments such as
+  // condos, homes-for-sale and mls still skip via the rules above.
   return false
 }
 // Property-listing pages almost never yield new contacts, and big realty
@@ -431,6 +432,10 @@ function scoreSiteUrl(value){
   if(/(?:^|\/)(?:contact|contact-us|contactus|get-in-touch)(?:\/|$)/.test(path))return 80
   if(/(?:agents?|offices?|locations?|directory|team|staff|people|professionals?|realtors?|brokers?|about(?:-us)?)/.test(path))return 65
   if(/(?:sitemap|find-an-agent|our-team|meet-the-team)/.test(path))return 60
+  // City/area directory routes (eXp-style /durham-ca-real-estate/...) are
+  // contact-bearing often enough to queue ahead of generic pages; the
+  // stall guard and queue cap remain the backstop if they yield nothing.
+  if(path.split('/').some(segment=>segment.endsWith('-real-estate')))return 55
   if(detectUrlPattern(url))return 55
   return 10
 }
@@ -1015,7 +1020,7 @@ module.exports={
   PROVIDERS,USER_AGENT,decode,validUrl,hostOf,originOf,pageTitle,validEmail,learnDomains,
   extractEmails,extractPhones,extractRecords,normalizePhone,anchors,findContactLinks,
   parseLocation,parseLocations,detectUrlPattern,expandPattern,crawlLinks,
-  parseSiteList,parseRobotsSitemaps,extractSitemapUrls,discoverPatterns,deriveDirectoryPages,scoreSiteUrl,isListingUrl,
+  parseSiteList,parseRobotsSitemaps,extractSitemapUrls,discoverPatterns,deriveDirectoryPages,scoreSiteUrl,isListingUrl,isListingSitemapUrl,
   DEEP_QUEUE_CAP,DEEP_STALL_LIMIT,DEEP_HIGH_PRIORITY_SCORE,
   parseForms,parseForm,fieldKind,formScore,fillForm,Pacer,fetchPage,
   searchUrl,parseSearchResults,searchWeb,normalizeOptions,queriesFor,
