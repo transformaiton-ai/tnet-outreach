@@ -1,7 +1,7 @@
 {
   "id": "tnet-outreach",
   "name": "TNet Outreach",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Find prospective customers and prepare outreach with ALO.",
   "repo": "transformaiton-ai/tnet-outreach",
   "help": "https://www.transformaiton.net/tools/tnet-outreach",
