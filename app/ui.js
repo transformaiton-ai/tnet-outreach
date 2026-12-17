@@ -33,8 +33,8 @@ if(!state){
 if(!state.contactProfile)state.contactProfile={name:'',email:'',phone:'',message:''}
 let emailMode='harvest'
 const emailForm={keyword:'realtors',locations:'Irvine, CA',engine:'duckduckgo',limit:1000,pageBudget:500,seeds:'',sites:'',wantEmails:true,wantPhones:true}
-let harvestRun={id:'',running:false,rows:[],found:0,pages:0,queued:0,errors:0,status:'Ready'}
-let contactRun={id:'',running:false,log:[],sent:0,skipped:0,failed:0,checked:0,queued:0,status:'Ready'}
+let harvestRun={id:'',running:false,rows:[],found:0,emails:0,phones:0,pages:0,queued:0,errors:0,status:'Ready',limit:0,pageBudget:0,lastIncreaseAt:0,stalled:false}
+let contactRun={id:'',running:false,log:[],sent:0,skipped:0,failed:0,checked:0,queued:0,status:'Ready',limit:0,pageBudget:0,lastIncreaseAt:0,stalled:false}
 const campaign=()=>state.campaigns.find(c=>c.id===state.active)
 const current=()=>campaign().leads.find(p=>p.id===selected)
 const blocked=p=>p.blocked||(p.email&&state.blocked.includes(p.email))
@@ -565,6 +565,63 @@ function sitesPanel(){
     '<label><input type="checkbox" data-email-field="wantPhones" '+(emailForm.wantPhones?'checked':'')+'> Phones</label></div>'+
     '<small>ALO stays on the websites you provide. It reads robots.txt and sitemaps to map the whole directory — agents, offices, team and contact pages in every city and state the site lists — then collects published emails and phones. Property-listing sitemaps are skipped. One big directory site can yield thousands of contacts; set a result or page limit, or press STOP when you have enough. Requests are paced and capped at four at a time.</small></div>'
 }
+// Progress bar + 5-minute stall warning for the three Emails modes. The
+// counter is contacts found (harvest/sites) or messages sent (contact).
+const STALL_MS=5*60*1000
+function runCount(kind){return kind==='harvest'?harvestRun.found:contactRun.sent}
+function runPages(kind){return kind==='harvest'?harvestRun.pages:contactRun.checked}
+function progressLabel(kind){
+  const run=kind==='harvest'?harvestRun:contactRun,count=runCount(kind),pages=runPages(kind)
+  const progress=O.runProgress({found:count,limit:run.limit,pages,pageBudget:run.pageBudget})
+  const pct=progress.fraction===null?null:Math.round(progress.fraction*100)
+  const countNoun=kind==='harvest'?'found':'sent',pageNoun=kind==='harvest'?'Pages read':'Sites checked'
+  const label=progress.basis==='limit'?count.toLocaleString('en-US')+' of '+run.limit.toLocaleString('en-US')+' '+countNoun+' ('+pct+'%)':
+    progress.basis==='pages'?pageNoun+' '+pages.toLocaleString('en-US')+' of '+run.pageBudget.toLocaleString('en-US')+' ('+pct+'%) · '+count.toLocaleString('en-US')+' '+countNoun:
+    count.toLocaleString('en-US')+' '+countNoun+' so far'
+  return {pct,label}
+}
+function progressHtml(kind){
+  const run=kind==='harvest'?harvestRun:contactRun
+  if(!run.running)return ''
+  const {pct,label}=progressLabel(kind)
+  return '<div class="run-progress"><div class="run-progress-track'+(pct===null?' indeterminate':'')+'" id="'+kind+'Progress" role="progressbar" aria-label="Run progress" aria-valuemin="0" aria-valuemax="100"'+
+    (pct===null?'':' aria-valuenow="'+pct+'"')+'><div class="run-progress-fill" id="'+kind+'ProgressFill" style="width:'+(pct??35)+'%"></div></div>'+
+    '<small id="'+kind+'ProgressLabel">'+esc(label)+'</small></div>'
+}
+function stallHtml(kind){
+  const run=kind==='harvest'?harvestRun:contactRun
+  if(!run.running)return ''
+  const noun=kind==='harvest'?'contacts':'messages sent'
+  return '<div class="stall-warning" id="'+kind+'Stall" role="alert" '+(run.stalled?'':'hidden')+'><span>No new '+noun+
+    ' in 5 minutes — something might be wrong. Consider stopping.</span>'+
+    '<button type="button" class="primary" data-act="'+kind+'Stop">Stop</button></div>'
+}
+function updateProgressDom(kind){
+  const run=kind==='harvest'?harvestRun:contactRun
+  const banner=$(kind+'Stall')
+  if(banner)banner.hidden=!run.stalled||!run.running
+  const bar=$(kind+'Progress')
+  if(!bar)return
+  const {pct,label}=progressLabel(kind)
+  bar.classList.toggle('indeterminate',pct===null)
+  if(pct===null)bar.removeAttribute('aria-valuenow')
+  else bar.setAttribute('aria-valuenow',String(pct))
+  const fill=$(kind+'ProgressFill')
+  if(fill)fill.style.width=(pct??35)+'%'
+  if($(kind+'ProgressLabel'))$(kind+'ProgressLabel').textContent=label
+}
+function noteCounterIncrease(kind,count){
+  const run=kind==='harvest'?harvestRun:contactRun
+  if(count>runCount(kind)){run.lastIncreaseAt=Date.now();run.stalled=false}
+}
+function checkStalls(){
+  for(const kind of ['harvest','contact']){
+    const run=kind==='harvest'?harvestRun:contactRun
+    const stalled=O.runStalled({running:run.running,lastIncreaseAt:run.lastIncreaseAt,now:Date.now(),stallMs:STALL_MS})
+    if(stalled!==run.stalled){run.stalled=stalled;updateProgressDom(kind)}
+  }
+}
+setInterval(checkStalls,1000)
 function harvestRowsHtml(){
   if(!harvestRun.rows.length)return '<p class="muted">Results will appear here live as ALO finds them.</p>'
   return harvestRun.rows.slice(-300).reverse().map(r=>'<div class="live-row"><div><b>'+esc(r.email||r.phone)+'</b><small>'+esc([r.name,r.company,r.city].filter(Boolean).join(' · '))+'</small></div><div><span>'+esc(r.email&&r.phone?r.phone:r.via||'')+'</span><small>'+link(r.source,'Source page')+'</small></div></div>').join('')+
@@ -577,7 +634,8 @@ function harvestPanel(){
       'Search, open result pages, and collect published emails and phone numbers.')+'</p></div><div class="actions">'+
     (harvestRun.running?'<button type="button" class="primary" data-act="harvestStop">STOP</button>':
       '<button type="button" class="primary" data-act="harvestStart" '+(desktop?'':'disabled')+'>Start collecting</button>')+'</div></div>'+
-    '<div class="counter-grid"><div><span>Found</span><b id="harvestFound">'+harvestRun.found+'</b></div><div><span>Pages read</span><b id="harvestPages">'+harvestRun.pages+'</b></div><div><span>Queued</span><b id="harvestQueued">'+harvestRun.queued+'</b></div><div><span>Skipped pages</span><b id="harvestErrors">'+harvestRun.errors+'</b></div></div>'+
+    '<div class="counter-grid"><div><span>Found</span><b id="harvestFound">'+harvestRun.found+'</b><small id="harvestSplit">'+harvestRun.emails+' emails · '+harvestRun.phones+' phones</small></div><div><span>Pages read</span><b id="harvestPages">'+harvestRun.pages+'</b></div><div><span>Queued</span><b id="harvestQueued">'+harvestRun.queued+'</b></div><div><span>Skipped pages</span><b id="harvestErrors">'+harvestRun.errors+'</b></div></div>'+
+    progressHtml('harvest')+stallHtml('harvest')+
     '<p class="status-line" id="harvestStatus">'+esc(harvestRun.status)+'</p>'+
     '<div class="actions"><button type="button" data-act="harvestExport" '+(harvestRun.rows.length?'':'disabled')+'>Export CSV</button><button type="button" class="aqua" data-act="harvestSave" '+(harvestRun.rows.length&&!harvestRun.running?'':'disabled')+'>Save as list</button></div>'+
     '<div class="live-list" id="harvestRows">'+harvestRowsHtml()+'</div></div>'
@@ -598,6 +656,7 @@ function contactPanel(){
     '<label class="full">Message<textarea data-profile-field="message" rows="5" maxlength="7000" placeholder="Write the message ALO should send through each contact form…">'+esc(p.message)+'</textarea></label></div>'+
     '<small>Your profile and message save on this device. GO stays disabled until name, email, phone and message are filled. CAPTCHA forms and forms with no message box are skipped and logged.</small>'+
     '<div class="counter-grid"><div><span>Sent</span><b id="contactSent">'+contactRun.sent+'</b></div><div><span>Skipped</span><b id="contactSkipped">'+contactRun.skipped+'</b></div><div><span>Failed</span><b id="contactFailed">'+contactRun.failed+'</b></div><div><span>Sites checked</span><b id="contactChecked">'+contactRun.checked+'</b></div></div>'+
+    progressHtml('contact')+stallHtml('contact')+
     '<p class="status-line" id="contactStatus">'+esc(contactRun.status)+'</p>'+
     '<div class="live-list" id="contactLog">'+contactLogHtml()+'</div></div>'
 }
@@ -653,25 +712,31 @@ async function startHarvest(){
   if(emailMode==='sites'&&!countSites(emailForm.sites))return notify('Paste at least one website, or upload a CSV list.')
   if(emailMode!=='sites'&&!emailForm.keyword.trim()&&!emailForm.seeds.trim())return notify('Add a keyword or paste a website URL.')
   if(!emailForm.wantEmails&&!emailForm.wantPhones)return notify('Choose emails, phones, or both.')
-  harvestRun={id:'',running:true,rows:[],found:0,pages:0,queued:0,errors:0,status:'Starting…'}
+  const options=webOptions()
+  harvestRun={id:'',running:true,rows:[],found:0,emails:0,phones:0,pages:0,queued:0,errors:0,status:'Starting…',
+    limit:options.limit,pageBudget:options.pageBudget,lastIncreaseAt:Date.now(),stalled:false}
   render()
-  try{harvestRun.id=(await desktop.startHarvest(webOptions())).id}
-  catch(e){harvestRun.running=false;harvestRun.status=e.message;render()}
+  try{harvestRun.id=(await desktop.startHarvest(options)).id}
+  catch(e){harvestRun.running=false;harvestRun.stalled=false;harvestRun.status=e.message;render()}
 }
 async function startContact(){
   if(!desktop)return notify('Open the desktop app to send through contact pages.')
   if(!emailForm.keyword.trim()&&!emailForm.seeds.trim())return notify('Add a keyword or paste a website URL.')
-  contactRun={id:'',running:true,log:[],sent:0,skipped:0,failed:0,checked:0,queued:0,status:'Starting…'}
+  const options=webOptions()
+  contactRun={id:'',running:true,log:[],sent:0,skipped:0,failed:0,checked:0,queued:0,status:'Starting…',
+    limit:options.limit,pageBudget:options.pageBudget,lastIncreaseAt:Date.now(),stalled:false}
   render()
-  try{contactRun.id=(await desktop.startContact({...webOptions(),profile:state.contactProfile})).id}
-  catch(e){contactRun.running=false;contactRun.status=e.message;render()}
+  try{contactRun.id=(await desktop.startContact({...options,profile:state.contactProfile})).id}
+  catch(e){contactRun.running=false;contactRun.stalled=false;contactRun.status=e.message;render()}
 }
 function updateHarvestDom(){
   if($('harvestFound'))$('harvestFound').textContent=harvestRun.found
+  if($('harvestSplit'))$('harvestSplit').textContent=harvestRun.emails+' emails · '+harvestRun.phones+' phones'
   if($('harvestPages'))$('harvestPages').textContent=harvestRun.pages
   if($('harvestQueued'))$('harvestQueued').textContent=harvestRun.queued
   if($('harvestErrors'))$('harvestErrors').textContent=harvestRun.errors
   if($('harvestStatus'))$('harvestStatus').textContent=harvestRun.status
+  updateProgressDom('harvest')
   if($('harvestRows'))$('harvestRows').innerHTML=harvestRowsHtml()
 }
 function updateContactDom(){
@@ -680,19 +745,28 @@ function updateContactDom(){
   if($('contactFailed'))$('contactFailed').textContent=contactRun.failed
   if($('contactChecked'))$('contactChecked').textContent=contactRun.checked
   if($('contactStatus'))$('contactStatus').textContent=contactRun.status
+  updateProgressDom('contact')
   if($('contactLog'))$('contactLog').innerHTML=contactLogHtml()
 }
 function webEvent(event){
   if(event.kind==='harvest'){
     if(!harvestRun.running&&event.type!=='done'&&event.type!=='error')return
     harvestRun.id=event.id||harvestRun.id
-    if(event.type==='row'){harvestRun.rows.push(event.row);harvestRun.found=event.found;harvestRun.pages=event.pages;harvestRun.queued=event.queued}
-    if(event.type==='progress'){harvestRun.pages=event.pages;harvestRun.queued=event.queued;harvestRun.found=event.found;harvestRun.status=event.message}
+    if(event.type==='row'){
+      noteCounterIncrease('harvest',event.found)
+      harvestRun.rows.push(event.row);harvestRun.found=event.found;harvestRun.pages=event.pages;harvestRun.queued=event.queued
+      if(event.row.email)harvestRun.emails++
+      if(event.row.phone)harvestRun.phones++
+    }
+    if(event.type==='progress'){noteCounterIncrease('harvest',event.found);harvestRun.pages=event.pages;harvestRun.queued=event.queued;harvestRun.found=event.found;harvestRun.status=event.message}
     if(event.type==='status'||event.type==='warning')harvestRun.status=event.message
     if(event.type==='warning')harvestRun.errors++
     if(event.type==='done'||event.type==='error'){
-      harvestRun.running=false
-      if(event.type==='done'){harvestRun.found=event.found;harvestRun.pages=event.pages;harvestRun.errors=event.errors;harvestRun.status=event.stopped?'Stopped. '+event.found+' results collected.':'Done. '+event.found+' results collected from '+event.pages+' pages.'}
+      harvestRun.running=false;harvestRun.stalled=false
+      if(event.type==='done'){harvestRun.found=event.found;harvestRun.pages=event.pages;harvestRun.errors=event.errors;
+        if(Number.isFinite(event.emails))harvestRun.emails=event.emails
+        if(Number.isFinite(event.phones))harvestRun.phones=event.phones
+        harvestRun.status=event.stopped?'Stopped. '+event.found+' results collected.':'Done. '+event.found+' results collected from '+event.pages+' pages.'}
       else harvestRun.status=event.message
       if(tab==='Emails')render();else notify(harvestRun.status)
       return
@@ -704,12 +778,13 @@ function webEvent(event){
     contactRun.id=event.id||contactRun.id
     if(event.type==='log')contactRun.log.push(event.entry)
     if(event.type==='log'||event.type==='progress'){
+      noteCounterIncrease('contact',event.sent)
       contactRun.checked=event.checked;contactRun.sent=event.sent;contactRun.skipped=event.skipped;contactRun.failed=event.failed;contactRun.queued=event.queued
       if(event.message)contactRun.status=event.message
     }
     if(event.type==='status'||event.type==='warning')contactRun.status=event.message
     if(event.type==='done'||event.type==='error'){
-      contactRun.running=false
+      contactRun.running=false;contactRun.stalled=false
       if(event.type==='done'){contactRun.sent=event.sent;contactRun.skipped=event.skipped;contactRun.failed=event.failed;contactRun.checked=event.checked;contactRun.status=event.stopped?'Stopped. '+event.sent+' messages sent.':'Done. '+event.sent+' messages sent, '+event.skipped+' skipped, '+event.failed+' failed.'}
       else contactRun.status=event.message
       if(tab==='Emails')render();else notify(contactRun.status)
@@ -915,7 +990,7 @@ function preventContact(p){
   })
 }
 function help(){
-  dialog('Getting started',btn('tour','Replay ALO’s five-step tour','aqua','help')+'<h3>1. Choose your audience</h3><p>Use the campaign menu to describe your offer. Find leads by location or import a spreadsheet.</p><h3>2. Check the evidence</h3><p>Open a prospect and add a fact you can support. Ask ALO for a draft and edit it in place.</p><h3>3. Review before outreach</h3><p>Use Emails to collect published emails/phones by search or from whole websites, or send through contact pages. Use Connections for research, verification, mail and replies. Log meetings and deal values in Pipeline. Local stages are manual.</p>'+link(github+'#readme','Setup and source code')+link('https://www.transformaiton.net/tools/tnet-outreach','TNet Outreach help page')+'<small>TNet Outreach 0.4.3 · AGPL-3.0-only · Includes work by Sellbird contributors.</small>')
+  dialog('Getting started',btn('tour','Replay ALO’s five-step tour','aqua','help')+'<h3>1. Choose your audience</h3><p>Use the campaign menu to describe your offer. Find leads by location or import a spreadsheet.</p><h3>2. Check the evidence</h3><p>Open a prospect and add a fact you can support. Ask ALO for a draft and edit it in place.</p><h3>3. Review before outreach</h3><p>Use Emails to collect published emails/phones by search or from whole websites, or send through contact pages. Each run shows a progress bar and counter, and warns you if nothing new arrives for 5 minutes. Use Connections for research, verification, mail and replies. Log meetings and deal values in Pipeline. Local stages are manual.</p>'+link(github+'#readme','Setup and source code')+link('https://www.transformaiton.net/tools/tnet-outreach','TNet Outreach help page')+'<small>TNet Outreach 0.4.4 · AGPL-3.0-only · Includes work by Sellbird contributors.</small>')
 }
 async function handle(a,v){
   const p=current()
@@ -932,9 +1007,9 @@ async function handle(a,v){
       return render()
     case 'siteFile':return $('siteFile').click()
     case 'harvestStart':return startHarvest()
-    case 'harvestStop':harvestRun.status='Stopping…';updateHarvestDom();return desktop?.stopWebRun(harvestRun.id)
+    case 'harvestStop':harvestRun.status='Stopping…';harvestRun.stalled=false;updateHarvestDom();return desktop?.stopWebRun(harvestRun.id)
     case 'contactStart':return startContact()
-    case 'contactStop':contactRun.status='Stopping…';updateContactDom();return desktop?.stopWebRun(contactRun.id)
+    case 'contactStop':contactRun.status='Stopping…';contactRun.stalled=false;updateContactDom();return desktop?.stopWebRun(contactRun.id)
     case 'harvestExport':return download('emails-'+O.today()+'.csv',harvestCsv())
     case 'harvestSave':return saveHarvestList()
     case 'open':return go(tab==='Connections'?'Prospects':tab,v)

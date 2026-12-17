@@ -221,3 +221,13 @@ dialog .bar{margin-bottom:15px}
 .live-row>div:last-child{text-align:right}
 .live-row>div:last-child a{margin-left:auto}
 @media(max-width:780px){.segmented{width:100%}.segmented button{flex:1;padding-inline:6px}.counter-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.counter-grid>div:nth-child(2){border-right:0}.counter-grid>div:nth-child(-n+2){border-bottom:1px solid var(--line)}.live-row{grid-template-columns:minmax(0,1fr)}.live-row>div:last-child{text-align:left}.live-row>div:last-child a{margin-left:0}}
+.counter-grid>div:first-child{background:#e3f8fc}
+.counter-grid small{font-weight:700}
+.run-progress{display:grid;gap:6px}
+.run-progress-track{height:16px;border:1.5px solid var(--ink);border-radius:999px;background:white;overflow:hidden}
+.run-progress-fill{height:100%;background:linear-gradient(90deg,#55c2d8,var(--aqua));border-radius:999px;transition:width .35s ease}
+.run-progress-track.indeterminate .run-progress-fill{width:35%;animation:run-progress-slide 1.2s ease-in-out infinite alternate}
+@keyframes run-progress-slide{from{transform:translateX(-45%)}to{transform:translateX(235%)}}
+.stall-warning{display:flex;align-items:center;justify-content:space-between;gap:12px;background:#ffe1d6;border:1.8px solid #b3401e;color:#6b2110;border-radius:13px;padding:13px 15px;font-weight:700}
+@media(max-width:780px){.stall-warning{align-items:stretch;flex-direction:column}}
+@media(prefers-reduced-motion:reduce){.run-progress-track.indeterminate .run-progress-fill{animation:none}}

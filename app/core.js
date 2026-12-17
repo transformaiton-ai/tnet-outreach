@@ -172,7 +172,7 @@ const places=new Map()
   }
   async function request(address,body){
     const options={credentials:'omit',redirect:'error',signal:AbortSignal.timeout(body?14500:13500)}
-    if(typeof window==='undefined')options.headers={'User-Agent':'TNetOutreach/0.4.3 (https://www.transformaiton.net)'}
+    if(typeof window==='undefined')options.headers={'User-Agent':'TNetOutreach/0.4.4 (https://www.transformaiton.net)'}
     if(body){options.body=new URLSearchParams({data:body});options.method='POST'}
     const response=await fetch(address,options)
     if(!response.ok)throw Error('Service returned '+response.status)
@@ -263,6 +263,22 @@ const places=new Map()
     }
     return output
   }
-  return {cdphName,cdphURL,clinicMatches,localPoints,milesApart,registry,specialties,id,stages,industries,today,norm,url,host,emailOK,campaign,lead,demo,preview,change,priority,draft,csv,parseCSV,locate,search}
+  // Emails-tab run feedback. Progress prefers the result limit the user set;
+  // with no limit (0 = until STOP) it falls back to pages read against the
+  // page budget, and only then to an indeterminate bar.
+  function runProgress({found=0,limit=0,pages=0,pageBudget=0}={}){
+    const count=Math.max(0,Number(found)||0),cap=Math.max(0,Number(limit)||0)
+    const read=Math.max(0,Number(pages)||0),budget=Math.max(0,Number(pageBudget)||0)
+    if(cap>0)return {fraction:Math.min(1,count/cap),basis:'limit'}
+    if(budget>0)return {fraction:Math.min(1,read/budget),basis:'pages'}
+    return {fraction:null,basis:'indeterminate'}
+  }
+  // A run is stalled when its counter (contacts found, or messages sent) has
+  // not increased for the whole stall window. The UI resets lastIncreaseAt on
+  // every increase and clears the warning when the run ends.
+  function runStalled({running=false,lastIncreaseAt=0,now=Date.now(),stallMs=5*60*1000}={}){
+    return !!running&&lastIncreaseAt>0&&now-lastIncreaseAt>=stallMs
+  }
+  return {cdphName,cdphURL,clinicMatches,localPoints,milesApart,registry,specialties,id,stages,industries,today,norm,url,host,emailOK,campaign,lead,demo,preview,change,priority,draft,csv,parseCSV,locate,search,runProgress,runStalled}
 })()
 if(typeof module!=='undefined')module.exports=Outreach
