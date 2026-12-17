@@ -1,6 +1,6 @@
 # TNet Outreach with ALO
 
-A desktop workspace from Transformaiton for prospect research, editable outreach drafts and follow-ups. This is the **0.2.0 pilot**. The first campaign contains fictional businesses. No live worker, mailbox, model account or paid service starts on install.
+A desktop workspace from Transformaiton for prospect research, editable outreach drafts and follow-ups. This is the **0.3.0 pilot**. The first campaign contains fictional businesses. No live worker, mailbox, model account or paid service starts on install.
 
 [Download the 57-second narrated demo (MP4)](https://github.com/transformaiton-ai/tnet-outreach/raw/refs/heads/main/media/demo.mp4) · [Preview a local search](media/preview.gif) · [Watch ALO draft a message](media/alo.gif)
 
@@ -16,7 +16,7 @@ A setup request is a prompt to a coding assistant. To install directly from the 
 
 ## First run and replay
 
-ALO’s interactive five-step tour opens the first time you launch 0.2.0, including upgrades. Practice finding leads, reviewing a source, drafting with ALO, checking a draft before approval and setting a Pipeline reminder. Use **Skip tour** or Escape to dismiss. Reopen it from **Take a tour**, **Help** or by asking ALO for a tour. The practice example has its own temporary state. It sends no messages and makes no changes to your prospects.
+ALO’s interactive five-step tour opens the first time you launch 0.3.0, including upgrades. Practice finding leads, reviewing a source, drafting with ALO, checking a draft before approval and setting a Pipeline reminder. Use **Skip tour** or Escape to dismiss. Reopen it from **Take a tour**, **Help** or by asking ALO for a tour. The practice example has its own temporary state. It sends no messages and makes no changes to your prospects.
 
 ## Try the California clinic search
 
@@ -45,6 +45,22 @@ Choose **Try the real search** at the end of the tour. You can also type “Find
 ![Reviewing the draft for a fictional practice and adding a follow-up to Pipeline](media/alo.gif)
 
 </details>
+
+## Emails tab
+
+The desktop **Emails** tab has two tools that work from your computer:
+
+### Emails & phones
+
+Enter a keyword such as `realtors`, `dentist` or `accountant`, add one city, ZIP or state per line, and choose DuckDuckGo, Bing or Google. You can also paste website URLs as starting points. ALO opens search-result pages and reads their HTML source for `mailto:` and `tel:` links, JSON fields such as `emailAddress`, `businessEmail`, `cellPhoneNumber` and `businessPhoneNumber`, and other published addresses. When explicit addresses reveal a business domain, it scans the same page for every address at that domain, then checks known providers such as Gmail, Yahoo and Outlook. Results are deduplicated and stream into a live counter and list.
+
+ALO also follows likely contact, agents, offices, team, directory and sitemap links. When a directory URL contains a state/city pattern such as `/city/ny/plattsburgh-town/agents`, it generates the matching pages for your chosen cities and states. Set a result limit, or leave it at `0` to run until you press **STOP**; the page limit still bounds the crawl. When collection finishes or stops, export the results to CSV or choose **Save as list** to create a campaign for Drafts and Pipeline.
+
+Google often blocks automated search quickly. If that happens, TNet says so plainly and you can switch to DuckDuckGo or Bing. Requests use a normal browser user-agent, at most four at a time, with a small delay between requests to the same host, a roughly 15-second page timeout, and pages over 3 MB skipped. Published does not mean verified or permission to contact someone; check the source and use verification and opt-out controls before outreach.
+
+### Contact pages
+
+Save your name, email, phone and message. **GO** stays disabled until all four are filled. Using the same keyword, locations, engine, limit and optional seed URLs, ALO looks for each site's `/contact`, `/contact-us` or `/contactus` page, then follows contact links from the homepage. It fills name, email, phone and message fields, preserves hidden fields, and submits the form as a browser would. The live log counts sent, skipped and failed sites with reasons. Forms with no message box, a CAPTCHA, or a required choice ALO cannot safely fill are skipped. A site is counted as sent only after a 2xx or redirect response; that confirms the form accepted the submission, not that a person has read it.
 
 ## Connect the engine
 
@@ -76,7 +92,7 @@ For advanced commands use the installed **sellbird** launcher in `~/.tnet-outrea
 
 If engine setup fails, verify that Python is on PATH, that the Python venv module is installed, that GitHub and PyPI are reachable, and that there is room for dependencies. Retry from Connections. On Windows, when a restricted environment cannot start a desktop application, open the installed shortcut from your own Windows desktop. Keep credentials out of issue reports.
 
-Use Node 22 or later for `node --test tests/core.test.cjs`. With Playwright and Chrome available, run `node tests/ui.cjs` and `node tests/guided.cjs` or set CHROME_BIN to a Chromium executable. The second test simulates both map providers being unavailable and checks desktop and narrow layouts. Run `python -B tests/bridge_test.py -v` with the engine interpreter. Tests use a temporary Sellbird database and simulated provider responses. They send no mail.
+Use Node 22 or later for `node --test tests/core.test.cjs tests/harvest.test.cjs`. With Playwright and Chrome available, run `node tests/ui.cjs` and `node tests/guided.cjs` or set CHROME_BIN to a Chromium executable. The second test simulates both map providers being unavailable and checks desktop and narrow layouts. Run `python -B tests/bridge_test.py -v` with the engine interpreter. Tests use a temporary Sellbird database and simulated provider responses. They send no mail.
 
 ## Credits and source
 

@@ -1,7 +1,7 @@
 {
   "id": "tnet-outreach",
   "name": "TNet Outreach",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Find prospective customers and prepare outreach with ALO.",
   "repo": "transformaiton-ai/tnet-outreach",
   "help": "https://www.transformaiton.net/tools/tnet-outreach",
@@ -11,6 +11,6 @@
   "iconPng": "build/icon.png",
   "afterInstall": [
     "Create a campaign with your business and audience.",
-    "Start with Find leads or Import CSV. Open Connections to enable Sellbird."
+    "Start with Find leads, Import CSV, or the Emails tab. Open Connections to enable Sellbird."
   ]
 }
