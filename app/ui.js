@@ -28,8 +28,13 @@ try{
 }catch{damaged=true}
 if(!state){
   const first=O.demo()
-  state={active:first.id,campaigns:[first],blocked:[],ai:false}
+  state={active:first.id,campaigns:[first],blocked:[],ai:false,contactProfile:{name:'',email:'',phone:'',message:''}}
 }
+if(!state.contactProfile)state.contactProfile={name:'',email:'',phone:'',message:''}
+let emailMode='harvest'
+const emailForm={keyword:'realtors',locations:'Irvine, CA',engine:'duckduckgo',limit:1000,pageBudget:500,seeds:'',wantEmails:true,wantPhones:true}
+let harvestRun={id:'',running:false,rows:[],found:0,pages:0,queued:0,errors:0,status:'Ready'}
+let contactRun={id:'',running:false,log:[],sent:0,skipped:0,failed:0,checked:0,queued:0,status:'Ready'}
 const campaign=()=>state.campaigns.find(c=>c.id===state.active)
 const current=()=>campaign().leads.find(p=>p.id===selected)
 const blocked=p=>p.blocked||(p.email&&state.blocked.includes(p.email))
@@ -168,10 +173,10 @@ function detail(p){
     (p.history.length?'<details><summary>Activity</summary>'+p.history.map(h=>'<p>'+esc(h.date)+' · '+esc(h.text)+'</p>').join('')+'</details>':'')+'</div>'
 }
 function render(){
-  $('tabs').innerHTML=['Prospects','Drafts','Pipeline','Connections'].map((t,i)=>btn('nav',t,t===tab?'on':'',['people','pen','rows','plug'][i],t)).join('')
+  $('tabs').innerHTML=['Prospects','Drafts','Pipeline','Emails','Connections'].map((t,i)=>btn('nav',t,t===tab?'on':'',['people','pen','rows','send','plug'][i],t)).join('')
   $('campaign').innerHTML=icon('bag')+'<span class="cut">'+esc(campaign().name)+'</span>'+icon('down')
   const p=current()
-  $('work').innerHTML=p?detail(p):tab==='Connections'?connections():listPage()
+  $('work').innerHTML=p?detail(p):tab==='Emails'?emailsPage():tab==='Connections'?connections():listPage()
   if($('search'))$('search').oninput=e=>{query=e.target.value;offset=0;$('table').innerHTML=table()}
   if($('filter'))$('filter').onchange=e=>{filter=e.target.value;offset=0;render()}
   if(p){
@@ -185,6 +190,7 @@ function render(){
       p[key]=key==='value'?Math.max(0,Number(e.target.value)):e.target.value;save()
     }
   }
+  if(tab==='Emails'&&!p)bindEmailInputs()
   renderChat()
 }
 
@@ -509,6 +515,186 @@ function connections(){
     (ready?'<div class="panel pad flow"><div class="bar"><h3>Live processing</h3><span id="workerStatus" class="badge">'+(live?'Running':'Stopped')+'</span></div><p>Process approved messages and replies across your Sellbird workspace while TNet is open. Independently started workers and third-party campaigns have separate controls.</p><div class="actions">'+btn(live?'stopWorker':'startWorker',live?'Stop worker':'Start live worker','small')+btn('engine','Review limits','flat','external','limits')+'</div></div>':'')+
     '<div class="panel pad flow"><h2>All Sellbird tools</h2>'+Object.entries(groups).map(([name,group])=>'<details><summary>'+name+'</summary><div class="actions">'+Object.entries(group).map(([key,label])=>btn('engine',label,'small','external',key)).join('')+'</div></details>').join('')+link('https://github.com/ethanplusai/sellbird/tree/b9787e43dd06f75fb000b42aab8cd611fd93abb4','Sellbird source · AGPL-3.0-only')+'</div>'
 }
+
+function emailField(label,key,attrs='',wide=false){
+  return '<label class="'+(wide?'full':'')+'">'+esc(label)+'<input data-email-field="'+key+'" value="'+esc(emailForm[key])+'" '+attrs+'></label>'
+}
+function emailArea(label,key,attrs=''){
+  return '<label class="full">'+esc(label)+'<textarea data-email-field="'+key+'" rows="3" '+attrs+'>'+esc(emailForm[key])+'</textarea></label>'
+}
+function profileField(label,key,attrs='',wide=false){
+  return '<label class="'+(wide?'full':'')+'">'+esc(label)+'<input data-profile-field="'+key+'" value="'+esc(state.contactProfile[key])+'" '+attrs+'></label>'
+}
+function searchPanel(){
+  const engines=[['duckduckgo','DuckDuckGo'],['bing','Bing'],['google','Google (may block)']]
+  return '<div class="panel pad flow"><div class="bar"><h2>Search</h2><small>One location per line. Add cities, ZIPs or a state.</small></div>'+
+    '<div class="fields">'+emailField('Keyword','keyword','maxlength="160" placeholder="realtors, dentist, accountant"')+
+    '<label>Search engine<select data-email-field="engine">'+engines.map(([v,l])=>'<option value="'+v+'" '+(emailForm.engine===v?'selected':'')+'>'+l+'</option>').join('')+'</select></label>'+
+    emailArea('Cities / ZIPs / state','locations','maxlength="2000" placeholder="Irvine, CA\nLos Angeles, CA\n92618"')+
+    emailField(emailMode==='harvest'?'Stop after results (0 = until STOP)':'Stop after messages sent (0 = until STOP)','limit','type="number" min="0" max="100000" step="1"')+
+    emailField(emailMode==='harvest'?'Page limit':'Site limit','pageBudget','type="number" min="1" max="5000" step="1"')+
+    emailArea('Or paste website URLs to start from','seeds','maxlength="8000" placeholder="https://www.coldwellbanker.com/city/ca/san-diego/agents"')+'</div>'+
+    (emailMode==='harvest'?'<div class="actions checkline"><label><input type="checkbox" data-email-field="wantEmails" '+(emailForm.wantEmails?'checked':'')+'> Emails</label><label><input type="checkbox" data-email-field="wantPhones" '+(emailForm.wantPhones?'checked':'')+'> Phones</label></div>':'')+
+    '<small>ALO reads page source, learns each business email domain, follows contact/directory links and expands city/state URL patterns. Requests are paced and capped at four at a time.</small></div>'
+}
+function harvestRowsHtml(){
+  if(!harvestRun.rows.length)return '<p class="muted">Results will appear here live as ALO finds them.</p>'
+  return harvestRun.rows.slice(-300).reverse().map(r=>'<div class="live-row"><div><b>'+esc(r.email||r.phone)+'</b><small>'+esc([r.name,r.company,r.city].filter(Boolean).join(' · '))+'</small></div><div><span>'+esc(r.email&&r.phone?r.phone:r.via||'')+'</span><small>'+link(r.source,'Source page')+'</small></div></div>').join('')+
+    (harvestRun.rows.length>300?'<p class="muted">Showing the latest 300 of '+harvestRun.rows.length+'. Export or save the list for all results.</p>':'')
+}
+function harvestPanel(){
+  return '<div class="panel pad flow"><div class="bar"><div><h2>Emails &amp; phones</h2><p>Search, open result pages, and collect published emails and phone numbers.</p></div><div class="actions">'+
+    (harvestRun.running?'<button type="button" class="primary" data-act="harvestStop">STOP</button>':
+      '<button type="button" class="primary" data-act="harvestStart" '+(desktop?'':'disabled')+'>Start collecting</button>')+'</div></div>'+
+    '<div class="counter-grid"><div><span>Found</span><b id="harvestFound">'+harvestRun.found+'</b></div><div><span>Pages read</span><b id="harvestPages">'+harvestRun.pages+'</b></div><div><span>Queued</span><b id="harvestQueued">'+harvestRun.queued+'</b></div><div><span>Skipped pages</span><b id="harvestErrors">'+harvestRun.errors+'</b></div></div>'+
+    '<p class="status-line" id="harvestStatus">'+esc(harvestRun.status)+'</p>'+
+    '<div class="actions"><button type="button" data-act="harvestExport" '+(harvestRun.rows.length?'':'disabled')+'>Export CSV</button><button type="button" class="aqua" data-act="harvestSave" '+(harvestRun.rows.length&&!harvestRun.running?'':'disabled')+'>Save as list</button></div>'+
+    '<div class="live-list" id="harvestRows">'+harvestRowsHtml()+'</div></div>'
+}
+function contactLogHtml(){
+  if(!contactRun.log.length)return '<p class="muted">Each site ALO checks will be logged here: sent, skipped, or failed — with the reason.</p>'
+  return contactRun.log.slice(-300).reverse().map(r=>'<div class="live-row"><div><b>'+esc(r.site||r.url)+'</b><small>'+esc(r.reason)+'</small></div><div><span class="badge">'+esc(r.status)+'</span><small>'+link(r.url,'Contact page')+'</small></div></div>').join('')+
+    (contactRun.log.length>300?'<p class="muted">Showing the latest 300 of '+contactRun.log.length+' sites checked.</p>':'')
+}
+function contactPanel(){
+  const p=state.contactProfile,ready=desktop&&p.name.trim()&&p.email.trim()&&p.phone.trim()&&p.message.trim()&&!contactRun.running
+  return '<div class="panel pad flow"><div class="bar"><div><h2>Contact pages</h2><p>Find each site’s contact page, fill the form with your saved message, and submit it.</p></div><div class="actions">'+
+    (contactRun.running?'<button type="button" class="primary" data-act="contactStop">STOP</button>':
+      '<button type="button" class="primary" id="contactGo" data-act="contactStart" '+(ready?'':'disabled')+'>GO</button>')+'</div></div>'+
+    '<div class="fields">'+profileField('Your name','name','maxlength="120" autocomplete="name"')+
+    profileField('Your email','email','type="email" maxlength="220" autocomplete="email"')+
+    profileField('Your phone','phone','type="tel" maxlength="55" autocomplete="tel"')+
+    '<label class="full">Message<textarea data-profile-field="message" rows="5" maxlength="7000" placeholder="Write the message ALO should send through each contact form…">'+esc(p.message)+'</textarea></label></div>'+
+    '<small>Your profile and message save on this device. GO stays disabled until name, email, phone and message are filled. CAPTCHA forms and forms with no message box are skipped and logged.</small>'+
+    '<div class="counter-grid"><div><span>Sent</span><b id="contactSent">'+contactRun.sent+'</b></div><div><span>Skipped</span><b id="contactSkipped">'+contactRun.skipped+'</b></div><div><span>Failed</span><b id="contactFailed">'+contactRun.failed+'</b></div><div><span>Sites checked</span><b id="contactChecked">'+contactRun.checked+'</b></div></div>'+
+    '<p class="status-line" id="contactStatus">'+esc(contactRun.status)+'</p>'+
+    '<div class="live-list" id="contactLog">'+contactLogHtml()+'</div></div>'
+}
+function emailsPage(){
+  return heading('Emails','Collect published emails and phones, or send your message through company contact pages.')+
+    '<div class="segmented" role="tablist" aria-label="Email tools">'+
+    '<button type="button" data-act="emailMode" data-val="harvest" class="'+(emailMode==='harvest'?'on':'')+'">Emails &amp; phones</button>'+
+    '<button type="button" data-act="emailMode" data-val="contact" class="'+(emailMode==='contact'?'on':'')+'">Contact pages</button></div>'+
+    (!desktop?'<p class="notice">Live web collecting and contact-form sending run in the desktop app. Your search and message can be prepared here.</p>':'')+
+    searchPanel()+(emailMode==='harvest'?harvestPanel():contactPanel())
+}
+function bindEmailInputs(){
+  document.querySelectorAll('[data-email-field]').forEach(input=>{
+    input.oninput=()=>{
+      const key=input.dataset.emailField
+      emailForm[key]=input.type==='checkbox'?input.checked:['limit','pageBudget'].includes(key)?Number(input.value):input.value
+    }
+  })
+  document.querySelectorAll('[data-profile-field]').forEach(input=>{
+    input.oninput=()=>{
+      state.contactProfile[input.dataset.profileField]=input.value;save()
+      const go=$('contactGo'),p=state.contactProfile
+      if(go)go.disabled=!(desktop&&p.name.trim()&&p.email.trim()&&p.phone.trim()&&p.message.trim()&&!contactRun.running)
+    }
+  })
+}
+function webOptions(){
+  return {keyword:emailForm.keyword,locations:emailForm.locations,engine:emailForm.engine,
+    limit:Number(emailForm.limit)||0,pageBudget:Number(emailForm.pageBudget)||500,seeds:emailForm.seeds,
+    wantEmails:!!emailForm.wantEmails,wantPhones:!!emailForm.wantPhones}
+}
+async function startHarvest(){
+  if(!desktop)return notify('Open the desktop app to collect from the web.')
+  if(!emailForm.keyword.trim()&&!emailForm.seeds.trim())return notify('Add a keyword or paste a website URL.')
+  if(!emailForm.wantEmails&&!emailForm.wantPhones)return notify('Choose emails, phones, or both.')
+  harvestRun={id:'',running:true,rows:[],found:0,pages:0,queued:0,errors:0,status:'Starting…'}
+  render()
+  try{harvestRun.id=(await desktop.startHarvest(webOptions())).id}
+  catch(e){harvestRun.running=false;harvestRun.status=e.message;render()}
+}
+async function startContact(){
+  if(!desktop)return notify('Open the desktop app to send through contact pages.')
+  if(!emailForm.keyword.trim()&&!emailForm.seeds.trim())return notify('Add a keyword or paste a website URL.')
+  contactRun={id:'',running:true,log:[],sent:0,skipped:0,failed:0,checked:0,queued:0,status:'Starting…'}
+  render()
+  try{contactRun.id=(await desktop.startContact({...webOptions(),profile:state.contactProfile})).id}
+  catch(e){contactRun.running=false;contactRun.status=e.message;render()}
+}
+function updateHarvestDom(){
+  if($('harvestFound'))$('harvestFound').textContent=harvestRun.found
+  if($('harvestPages'))$('harvestPages').textContent=harvestRun.pages
+  if($('harvestQueued'))$('harvestQueued').textContent=harvestRun.queued
+  if($('harvestErrors'))$('harvestErrors').textContent=harvestRun.errors
+  if($('harvestStatus'))$('harvestStatus').textContent=harvestRun.status
+  if($('harvestRows'))$('harvestRows').innerHTML=harvestRowsHtml()
+}
+function updateContactDom(){
+  if($('contactSent'))$('contactSent').textContent=contactRun.sent
+  if($('contactSkipped'))$('contactSkipped').textContent=contactRun.skipped
+  if($('contactFailed'))$('contactFailed').textContent=contactRun.failed
+  if($('contactChecked'))$('contactChecked').textContent=contactRun.checked
+  if($('contactStatus'))$('contactStatus').textContent=contactRun.status
+  if($('contactLog'))$('contactLog').innerHTML=contactLogHtml()
+}
+function webEvent(event){
+  if(event.kind==='harvest'){
+    if(!harvestRun.running&&event.type!=='done'&&event.type!=='error')return
+    harvestRun.id=event.id||harvestRun.id
+    if(event.type==='row'){harvestRun.rows.push(event.row);harvestRun.found=event.found;harvestRun.pages=event.pages;harvestRun.queued=event.queued}
+    if(event.type==='progress'){harvestRun.pages=event.pages;harvestRun.queued=event.queued;harvestRun.found=event.found;harvestRun.status=event.message}
+    if(event.type==='status'||event.type==='warning')harvestRun.status=event.message
+    if(event.type==='warning')harvestRun.errors++
+    if(event.type==='done'||event.type==='error'){
+      harvestRun.running=false
+      if(event.type==='done'){harvestRun.found=event.found;harvestRun.pages=event.pages;harvestRun.errors=event.errors;harvestRun.status=event.stopped?'Stopped. '+event.found+' results collected.':'Done. '+event.found+' results collected from '+event.pages+' pages.'}
+      else harvestRun.status=event.message
+      if(tab==='Emails')render();else notify(harvestRun.status)
+      return
+    }
+    updateHarvestDom();return
+  }
+  if(event.kind==='contact'){
+    if(!contactRun.running&&event.type!=='done'&&event.type!=='error')return
+    contactRun.id=event.id||contactRun.id
+    if(event.type==='log')contactRun.log.push(event.entry)
+    if(event.type==='log'||event.type==='progress'){
+      contactRun.checked=event.checked;contactRun.sent=event.sent;contactRun.skipped=event.skipped;contactRun.failed=event.failed;contactRun.queued=event.queued
+      if(event.message)contactRun.status=event.message
+    }
+    if(event.type==='status'||event.type==='warning')contactRun.status=event.message
+    if(event.type==='done'||event.type==='error'){
+      contactRun.running=false
+      if(event.type==='done'){contactRun.sent=event.sent;contactRun.skipped=event.skipped;contactRun.failed=event.failed;contactRun.checked=event.checked;contactRun.status=event.stopped?'Stopped. '+event.sent+' messages sent.':'Done. '+event.sent+' messages sent, '+event.skipped+' skipped, '+event.failed+' failed.'}
+      else contactRun.status=event.message
+      if(tab==='Emails')render();else notify(contactRun.status)
+      return
+    }
+    updateContactDom()
+  }
+}
+if(desktop?.onWebEvent)desktop.onWebEvent(webEvent)
+function harvestCsv(){
+  const cols=['name','company','email','phone','website','city','source','via']
+  const quoted=v=>'"'+String(v??'').replace(/^\s*[=+\-@]/,s=>"'"+s).replaceAll('"','""')+'"'
+  return '\uFEFF'+[cols.join(','),...harvestRun.rows.map(r=>cols.map(k=>quoted(r[k])).join(','))].join('\r\n')
+}
+function saveHarvestList(){
+  if(!harvestRun.rows.length)return
+  const place=emailForm.locations.split(/\n|;/)[0]?.trim()||''
+  const name=(emailForm.keyword.trim()||'Web results')+(place?' · '+place:'')+' · Emails'
+  const c=O.campaign({name:name.slice(0,90),sector:campaign().sector,place,
+    brand:campaign().demo?'':campaign().brand,sender:campaign().demo?'':campaign().sender,
+    offer:campaign().demo?'':campaign().offer,question:campaign().demo?'':campaign().question})
+  const seen=new Set();let blockedCount=0
+  for(const r of harvestRun.rows){
+    if(r.email&&state.blocked.includes(r.email)){blockedCount++;continue}
+    const key=r.email?'e:'+r.email:'p:'+r.phone
+    if(seen.has(key))continue
+    seen.add(key)
+    c.leads.push(O.lead({name:r.company||r.name||O.host(r.website),contact:r.company&&r.name!==r.company?r.name:'',
+      email:r.email,phone:r.phone,website:r.website,city:r.city||place,source:r.source,
+      origin:'Emails harvest',note:'Collected from '+r.source+(r.via?' · '+r.via:'')}))
+  }
+  if(!c.leads.length)return notify('No unblocked results to save.')
+  state.campaigns.push(c);switchTo(c.id)
+  notify(c.leads.length+' prospects saved as a list'+(blockedCount?' · '+blockedCount+' blocked skipped':'')+'.')
+}
+
 const github='https://github.com/transformaiton-ai/tnet-outreach'
 function setup(){
   if(!desktop)return dialog('Desktop setup','<p>Paste this into Claude Code or Codex on your computer.</p><p class="evidence">Setup github.com/transformaiton-ai/tnet-outreach</p>'+link(github,'GitHub project')+'<small>Use Export CSV to transfer your prospect list. This browser keeps its own workspace.</small>'+btn('close','Got it','aqua'))
@@ -578,6 +764,7 @@ function renderChat(){
   $('pose').src=p?.stage==='Won'?'mascot-03-celebrate.png':p?'mascot-08-thinking.png':'mascot-01-hello.png'
   $('mode').innerHTML=(ready&&state.ai?'AI chat':'Guided mode')+icon('down')
   const intro=p?(active(p)?(p.draft?'I can suggest a shorter draft or schedule a follow-up. You control what goes out.':explain(p)):explain(p)):
+    tab==='Emails'?'Search a keyword and city, then collect published emails and phones — or save your message and send it through contact pages. Google may block automated search; DuckDuckGo is the safer default.':
     tab==='Connections'?'Start with your business profile. Then connect a mailbox and check that human approval is turned on.':
     tab==='Pipeline'?c.leads.filter(p=>active(p)&&due(p)).length+' follow-ups due. Log replies and meetings here to see how your campaign is doing.':
     tab==='Drafts'?'Choose a draft to edit. Check the opening line against your source before you use it.':
@@ -586,7 +773,7 @@ function renderChat(){
   $('chat').innerHTML='<div class="bubble">'+esc(intro)+first+'</div>'+messages.filter(m=>m.context===context).map(m=>'<div class="bubble'+(m.user?' user':'')+'">'+esc(m.text)+'</div>').join('')
   $('chat').scrollTop=$('chat').scrollHeight
   const hints=p&&active(p)?['Why this lead?',p.draft?'Make it shorter':'Write a draft','Follow up tomorrow']:
-    tab==='Connections'?['How do I verify emails?','How does sending work?']:['Who should I start with?','Find more leads','What’s due?']
+    tab==='Emails'?['Find emails','Contact pages','How does collecting work?']:tab==='Connections'?['How do I verify emails?','How does sending work?']:['Who should I start with?','Find more leads','What’s due?']
   $('ideas').innerHTML=hints.map(v=>btn('ask',v,'','',v)).join('')
 }
 async function ask(text){
@@ -598,6 +785,10 @@ async function ask(text){
   const action=()=>{if(p&&active(p))return true;reply('Open an active prospect first.');return false}
   if(/call script|call guide|what.*say.*phone/.test(q)&&p&&active(p))return callScript(p)
   if(/^(?:show |start |take |replay )?(?:the |a )?(?:guided |quick )?(?:tour|tutorial|walkthrough)/.test(q))return startTour()
+  if(/find emails|collect|harvest|contact pages?|emails & phones/.test(q)){
+    emailMode=/contact page/.test(q)?'contact':'harvest';go('Emails')
+    return reply(emailMode==='contact'?'Save your name, email, phone and message, choose the search, then press GO. I log every site as sent, skipped or failed.':'Choose a keyword, cities and engine, then start collecting. I read page source, learn each business domain, and follow directory links until your limit or STOP.')
+  }
   if(/registry|npi/.test(q))return registryDialog()
   if(/^(find|look for|search|show me) /.test(q)&&!/draft|due|pipeline|shortlist/.test(q)){
     const sector=Object.keys(O.industries).find(k=>q.includes(k.toLowerCase().replace(/s$/,'')))
@@ -667,7 +858,7 @@ function preventContact(p){
   })
 }
 function help(){
-  dialog('Getting started',btn('tour','Replay ALO’s five-step tour','aqua','help')+'<h3>1. Choose your audience</h3><p>Use the campaign menu to describe your offer. Find leads by location or import a spreadsheet.</p><h3>2. Check the evidence</h3><p>Open a prospect and add a fact you can support. Ask ALO for a draft and edit it in place.</p><h3>3. Review before outreach</h3><p>Use Connections for research, verification, mail and replies. Log meetings and deal values in Pipeline. Local stages are manual.</p>'+link(github+'#readme','Setup and source code')+link('https://www.transformaiton.net/tools/tnet-outreach','TNet Outreach help page')+'<small>TNet Outreach 0.2.0 · AGPL-3.0-only · Includes work by Sellbird contributors.</small>')
+  dialog('Getting started',btn('tour','Replay ALO’s five-step tour','aqua','help')+'<h3>1. Choose your audience</h3><p>Use the campaign menu to describe your offer. Find leads by location or import a spreadsheet.</p><h3>2. Check the evidence</h3><p>Open a prospect and add a fact you can support. Ask ALO for a draft and edit it in place.</p><h3>3. Review before outreach</h3><p>Use Emails to collect published emails/phones or send through contact pages. Use Connections for research, verification, mail and replies. Log meetings and deal values in Pipeline. Local stages are manual.</p>'+link(github+'#readme','Setup and source code')+link('https://www.transformaiton.net/tools/tnet-outreach','TNet Outreach help page')+'<small>TNet Outreach 0.3.0 · AGPL-3.0-only · Includes work by Sellbird contributors.</small>')
 }
 async function handle(a,v){
   const p=current()
@@ -677,6 +868,13 @@ async function handle(a,v){
     case 'brief':return brief(true)
     case 'switch':return switchTo(v)
     case 'nav':return go(v)
+    case 'emailMode':emailMode=v;return render()
+    case 'harvestStart':return startHarvest()
+    case 'harvestStop':harvestRun.status='Stopping…';updateHarvestDom();return desktop?.stopWebRun(harvestRun.id)
+    case 'contactStart':return startContact()
+    case 'contactStop':contactRun.status='Stopping…';updateContactDom();return desktop?.stopWebRun(contactRun.id)
+    case 'harvestExport':return download('emails-'+O.today()+'.csv',harvestCsv())
+    case 'harvestSave':return saveHarvestList()
     case 'open':return go(tab==='Connections'?'Prospects':tab,v)
     case 'back':return go(tab)
     case 'close':return box.close()

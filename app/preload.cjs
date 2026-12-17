@@ -11,5 +11,13 @@ contextBridge.exposeInMainWorld('tnet',{
   running:()=>sync('running'),
   locate:place=>request('locate',place),search:query=>request('search',query),registry:query=>request('registry',query),
   install:()=>request('install'),run:(task,data)=>request('run',task,data),
+  startHarvest:options=>request('startHarvest',options),
+  startContact:options=>request('startContact',options),
+  stopWebRun:id=>request('stopWebRun',id),
+  onWebEvent:callback=>{
+    const listener=(_event,value)=>callback(value)
+    ipcRenderer.on('outreach:webEvent',listener)
+    return ()=>ipcRenderer.removeListener('outreach:webEvent',listener)
+  },
   update:()=>ipcRenderer.invoke('tnet:update',true)
 })

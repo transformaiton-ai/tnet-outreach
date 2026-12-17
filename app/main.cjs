@@ -5,10 +5,12 @@ const path=require('node:path')
 const {pathToFileURL}=require('node:url')
 const O=require('./core.js')
 const engine=require('./engine.cjs')
+const harvest=require('./harvest.cjs')
 const home=engine.root
 const file=path.join(home,'workspace.json')
 const page=path.join(__dirname,'index.html')
 let win,busy=false
+const webRuns=new Map()
 function check(e){
   if(!win||win.isDestroyed()||e.sender!==win.webContents||e.senderFrame!==win.webContents.mainFrame||
     e.senderFrame.url!==pathToFileURL(page).href)throw Error('Unknown window')
@@ -27,6 +29,22 @@ function handle(channel,func,lock=false){
     try{return await func(...args)}finally{busy=false}
   })
 }
+function startWebRun(kind,options){
+  if(webRuns.size)throw Error('A web search is already running. Stop it first.')
+  const id=kind+'-'+Date.now()
+  const emit=event=>{
+    if(win&&!win.isDestroyed())win.webContents.send('outreach:webEvent',{id,kind,...event})
+  }
+  const run=kind==='contact'?harvest.createContactRun(options,emit):harvest.createHarvestRun(options,emit)
+  webRuns.set(id,run)
+  run.promise.catch(error=>emit({type:'error',message:error.message})).finally(()=>webRuns.delete(id))
+  return {id}
+}
+function stopWebRun(id){
+  const run=webRuns.get(id)
+  if(run)run.stop()
+  return !!run
+}
 function start(){
   fs.mkdirSync(home,{recursive:true,mode:0o700})
   sync('ready',engine.ready)
@@ -41,6 +59,9 @@ function start(){
   handle('locate',O.locate)
   handle('search',O.search)
   handle('registry',O.registry)
+  handle('startHarvest',options=>startWebRun('harvest',options))
+  handle('startContact',options=>startWebRun('contact',options))
+  handle('stopWebRun',stopWebRun)
   handle('install',engine.install,true)
   handle('run',async(task,data)=>{
     if(task==='startWorker'){
@@ -86,7 +107,7 @@ function start(){
     return {success:true}
   },true)
   require('./updater.cjs').install(()=>win,()=>busy||engine.running())
-  app.on('before-quit',engine.stopWorker)
+  app.on('before-quit',()=>{engine.stopWorker();webRuns.forEach(run=>run.stop())})
   win=new BrowserWindow({title:'TNet Outreach',width:1450,height:920,minWidth:670,minHeight:560,
     backgroundColor:'#fff6ea',icon:path.join(__dirname,'build',process.platform==='win32'?'icon.ico':'icon.png'),
     autoHideMenuBar:true,webPreferences:{sandbox:true,nodeIntegration:false,contextIsolation:true,
