@@ -373,12 +373,20 @@ function deriveDirectoryPages(urls){
 }
 const ASSET_PATH=/\.(?:pdf|jpg|jpeg|png|gif|webp|svg|css|js|zip|mp4|mp3|woff2?|ico)$/i
 const DEEP_QUEUE_CAP=60000
+// Hard cap on total waiting pages in sites mode, whatever their priority:
+// a big realty sitemap can name millions of URLs, and remembering them all
+// is its own memory problem. Lowest-priority waiting pages drop first.
+const DEEP_TOTAL_QUEUE_CAP=120000
 const DEEP_STALL_LIMIT=500
-const DEEP_HIGH_PRIORITY_SCORE=55
+// Directory-tier pages score at or above this; city/area and generic pages
+// score below it and are the ones the stall guard and queue caps drop.
+const DEEP_HIGH_PRIORITY_SCORE=700
 const LISTING_SEGMENTS=new Set([
   'homes-for-sale','home-for-sale','homes-for-rent','home-for-rent','homes','condos','condo',
   'townhomes','townhome','property','properties','listing','listings','for-sale','for-rent',
-  'rentals','rental','mls','sold','open-houses','open-house','real-estate-for-sale'
+  'rentals','rental','mls','sold','open-houses','open-house','real-estate-for-sale',
+  // RE/MAX-style listing detail routes: /{state}/{city}/home-details/{address}/{id}
+  'home-details','home-detail','property-details','property-detail'
 ])
 const DIRECTORY_SEGMENTS=new Set([
   'agent','agents','real-estate-agent','real-estate-agents','office','offices','team','teams',
@@ -399,11 +407,25 @@ function listingSegment(segment){
   // condos, homes-for-sale and mls still skip via the rules above.
   return false
 }
+// Address-like segments name one property, not a directory: a house number
+// plus street words ending in a street suffix (123-main-st, 4567-elm-ave),
+// or a bare long numeric ID (8+ digits, the listing ID RE/MAX-style routes
+// end with). eXp address pages look like
+// /{city}-real-estate/{neighborhood}/{house-number}-{street}.
+const STREET_SUFFIX='(?:st|street|ave|avenue|rd|road|ln|lane|dr|drive|ct|court|blvd|boulevard|hwy|highway|pl|place|cir|circle)'
+const ADDRESS_SEGMENT=new RegExp('^\\d+-(?:[a-z0-9]+-)*'+STREET_SUFFIX+'(?:-|$)')
+const LONG_ID_SEGMENT=/^\d{8,}$/
+function addressSegment(segment){
+  return ADDRESS_SEGMENT.test(segment)||LONG_ID_SEGMENT.test(segment)
+}
 // Property-listing pages almost never yield new contacts, and big realty
 // sites have millions of them. They are dropped before queueing in sites
 // mode. Directory/contact/about routes are protected: /real-estate-agents/
 // stays, and a directory segment after a listing segment (for example
-// /homes-for-sale/wa/seattle/agents) also stays.
+// /homes-for-sale/wa/seattle/agents) also stays. Address/ID segments are
+// listing pages too, unless they sit under an agents/offices/teams/
+// directory segment — Coldwell profile URLs (/agents/{name}/aid-…) and
+// numeric agent IDs under /agents/ must stay.
 function isListingUrl(value){
   const url=validUrl(value)
   if(!url)return false
@@ -411,32 +433,37 @@ function isListingUrl(value){
     try{return decodeURIComponent(segment)}catch{return segment}
   })
   const listingAt=segments.findIndex(listingSegment)
-  if(listingAt<0)return false
-  return !segments.slice(listingAt+1).some(segment=>DIRECTORY_SEGMENTS.has(segment))
+  if(listingAt>=0&&!segments.slice(listingAt+1).some(segment=>DIRECTORY_SEGMENTS.has(segment)))return true
+  const addressAt=segments.findIndex(addressSegment)
+  if(addressAt>=0&&!segments.slice(0,addressAt).some(segment=>DIRECTORY_SEGMENTS.has(segment)))return true
+  return false
 }
 function isListingSitemapUrl(value){
   const url=validUrl(value)
   if(!url)return false
   const path=new URL(url).pathname.toLowerCase()
-  return /listing|homes?-for-(?:sale|rent)|for-(?:sale|rent)|condos?|townhomes?|properties|rentals?|open-houses?/.test(path)
+  return /listing|homes?-for-(?:sale|rent)|for-(?:sale|rent)|condos?|townhomes?|properties|rentals?|open-houses?|(?:home|property)-details?/.test(path)
 }
-// Priority for deep-crawl pages: directory pages first. Listing pages score
-// below the fetch threshold and are never queued.
+// Priority for deep-crawl pages. The tiers are deliberately far apart so
+// agent/office/team/directory/contact pages always crawl before city/area
+// and generic pages, even when sitemaps queue millions of other URLs:
+// directory tier 700+, sitemap discovery files 500, city/area 250-300,
+// generic 10. Listing and address pages score -1 and are never queued.
 function scoreSiteUrl(value){
   const url=validUrl(value)
   if(!url)return -1
   const path=new URL(url).pathname.toLowerCase()
   if(ASSET_PATH.test(path)||isListingUrl(url))return -1
-  if(/\/city\/[a-z]{2}\/[^/]+\/(?:agents?|offices?|teams?)\/?$/.test(path))return 150
-  if(/\/[a-z]{2}\/[^/]+\/(?:agents?|offices?|teams?)\/[^/]+\/(?:aid|oid)-/i.test(path))return 90
-  if(/(?:^|\/)(?:contact|contact-us|contactus|get-in-touch)(?:\/|$)/.test(path))return 80
-  if(/(?:agents?|offices?|locations?|directory|team|staff|people|professionals?|realtors?|brokers?|about(?:-us)?)/.test(path))return 65
-  if(/(?:sitemap|find-an-agent|our-team|meet-the-team)/.test(path))return 60
+  if(/\/city\/[a-z]{2}\/[^/]+\/(?:agents?|offices?|teams?)\/?$/.test(path))return 900
+  if(/\/[a-z]{2}\/[^/]+\/(?:agents?|offices?|teams?)\/[^/]+\/(?:aid|oid)-/i.test(path))return 850
+  if(/(?:^|\/)(?:contact|contact-us|contactus|get-in-touch)(?:\/|$)/.test(path))return 800
+  if(/(?:agents?|offices?|locations?|directory|team|staff|people|professionals?|realtors?|brokers?|about(?:-us)?)/.test(path))return 750
+  if(/(?:sitemap|find-an-agent|our-team|meet-the-team)/.test(path))return 700
   // City/area directory routes (eXp-style /durham-ca-real-estate/...) are
   // contact-bearing often enough to queue ahead of generic pages; the
-  // stall guard and queue cap remain the backstop if they yield nothing.
-  if(path.split('/').some(segment=>segment.endsWith('-real-estate')))return 55
-  if(detectUrlPattern(url))return 55
+  // stall guard and queue caps remain the backstop if they yield nothing.
+  if(path.split('/').some(segment=>segment.endsWith('-real-estate')))return 300
+  if(detectUrlPattern(url))return 250
   return 10
 }
 function attr(attrs,name){
@@ -590,6 +617,7 @@ function normalizeOptions(options={}){
     // Internal guardrails for sites mode; UI uses the defaults. They are
     // options so the cap/stall behavior can be tested without 60k pages.
     queueCap:Math.max(1,Math.min(1000000,Math.floor(Number(options.queueCap)||DEEP_QUEUE_CAP))),
+    totalQueueCap:Math.max(1,Math.min(1000000,Math.floor(Number(options.totalQueueCap)||DEEP_TOTAL_QUEUE_CAP))),
     stallPageLimit:Math.max(1,Math.min(100000,Math.floor(Number(options.stallPageLimit)||DEEP_STALL_LIMIT))),
     fetchImpl:options.fetchImpl||fetch
   }
@@ -604,14 +632,14 @@ async function seedQueue(options,signal,pacer,emit){
     if(!options.sites.length)throw Error('Paste at least one website, or upload a CSV list of websites.')
     const queue=[],origins=new Set()
     for(const url of options.sites){
-      queue.push({url,depth:0,location:null,via:'Provided website',score:200,kind:'page'})
+      queue.push({url,depth:0,location:null,via:'Provided website',score:1000,kind:'page'})
       const origin=originOf(url)
       if(origins.has(origin))continue
       origins.add(origin)
       // Discovery first: robots.txt names the sitemap indexes, and the
       // conventional /sitemap.xml covers sites that do not list one.
-      queue.push({url:origin+'/robots.txt',depth:0,location:null,via:'robots.txt',score:190,kind:'robots'})
-      queue.push({url:origin+'/sitemap.xml',depth:0,location:null,via:'Sitemap',score:180,kind:'sitemap'})
+      queue.push({url:origin+'/robots.txt',depth:0,location:null,via:'robots.txt',score:990,kind:'robots'})
+      queue.push({url:origin+'/sitemap.xml',depth:0,location:null,via:'Sitemap',score:980,kind:'sitemap'})
     }
     emit({type:'status',message:'Deep-crawling '+options.sites.length+' website'+(options.sites.length===1?'':'s')+
       ' — reading sitemaps to map every directory page.'})
@@ -643,7 +671,8 @@ function createHarvestRun(rawOptions,onEvent=()=>{}){
   const promise=(async()=>{
     const rows=[],seenRows=new Set(),visited=new Set(),queued=new Set(),announcedPatterns=new Set()
     let pages=0,errors=0,activeWorkers=0,sitemapsRead=0,listingsSkipped=0,listingPagesSkipped=0
-    let lowPriorityDropped=0,consecutiveNoNewContacts=0,stallSkipLowPriority=false,queueCapAnnounced=false
+    let lowPriorityDropped=0,totalQueueCapDropped=0,consecutiveNoNewContacts=0,stallSkipLowPriority=false
+    let queueCapAnnounced=false,totalQueueCapAnnounced=false
     // Deep mode crawls by priority buckets (directory pages before profiles
     // before generic pages); search mode keeps its depth-ordered array.
     const buckets=new Map();let bucketSize=0
@@ -668,6 +697,35 @@ function createHarvestRun(rawOptions,onEvent=()=>{}){
             }
             continue
           }
+          // Total waiting cap, whatever the priority: when full, a new
+          // page only queues by evicting the lowest-priority waiting page,
+          // so directory pages displace generic ones and the queue can
+          // never grow to the millions a big sitemap names.
+          if(bucketSize>=options.totalQueueCap){
+            let lowest=null
+            for(const [waitingScore,bucket] of buckets)
+              if(bucket.head<bucket.items.length&&(lowest===null||waitingScore<lowest))lowest=waitingScore
+            if(lowest===null||score<=lowest){
+              lowPriorityDropped++;totalQueueCapDropped++
+              if(!totalQueueCapAnnounced){
+                totalQueueCapAnnounced=true
+                emit({type:'status',message:'Total queue cap reached ('+options.totalQueueCap.toLocaleString('en-US')+
+                  ' waiting) — dropping lowest-priority pages first.'})
+              }
+              continue
+            }
+            const bucket=buckets.get(lowest)
+            queued.delete(bucket.items[bucket.head++].url.replace(/\/$/,''))
+            bucketSize--;lowPriorityDropped++;totalQueueCapDropped++
+            if(bucket.head>1000&&bucket.head*2>bucket.items.length){
+              bucket.items=bucket.items.slice(bucket.head);bucket.head=0
+            }
+            if(!totalQueueCapAnnounced){
+              totalQueueCapAnnounced=true
+              emit({type:'status',message:'Total queue cap reached ('+options.totalQueueCap.toLocaleString('en-US')+
+                ' waiting) — dropping lowest-priority pages first.'})
+            }
+          }
           queued.add(key)
           if(!buckets.has(score))buckets.set(score,{items:[],head:0})
           buckets.get(score).items.push(item);bucketSize++
@@ -684,6 +742,7 @@ function createHarvestRun(rawOptions,onEvent=()=>{}){
       if(best===null)return undefined
       const bucket=buckets.get(best);bucketSize--
       if(bucketSize<options.queueCap)queueCapAnnounced=false
+      if(bucketSize<options.totalQueueCap)totalQueueCapAnnounced=false
       const item=bucket.items[bucket.head++]
       // The worker marks it visited synchronously, so the queued set only
       // needs to remember pages still waiting.
@@ -735,7 +794,7 @@ function createHarvestRun(rawOptions,onEvent=()=>{}){
       }
       for(const url of deriveDirectoryPages(urls))
         if(allowedHosts.has(hostOf(url)))
-          items.push({url,depth,location:null,via:'Directory page',score:150,kind:'page'})
+          items.push({url,depth,location:null,via:'Directory page',score:900,kind:'page'})
       const before=queueLength();pushItems(items)
       for(const pattern of discoverPatterns(urls)){
         if(pattern.count<3||announcedPatterns.has(pattern.template))continue
@@ -783,7 +842,7 @@ function createHarvestRun(rawOptions,onEvent=()=>{}){
           // sale; agent/office/team directories are the contact pages.
           const sitemaps=listed.filter(url=>!isListingSitemapUrl(url))
           listingsSkipped+=listed.length-sitemaps.length
-          pushItems(sitemaps.map(url=>({url,depth:0,location:null,via:'robots.txt',score:185,kind:'sitemap'})))
+          pushItems(sitemaps.map(url=>({url,depth:0,location:null,via:'robots.txt',score:970,kind:'sitemap'})))
           if(sitemaps.length)emit({type:'status',message:'robots.txt lists '+sitemaps.length+' directory sitemap'+
             (sitemaps.length===1?'':'s')+' for '+hostOf(item.url)+
             (listingsSkipped?' ('+listingsSkipped+' listing sitemaps skipped)':'')+'.'})
@@ -803,9 +862,10 @@ function createHarvestRun(rawOptions,onEvent=()=>{}){
               // Property-listing sitemaps would flood the queue with homes
               // for sale; agent/office/team directories are the contact pages.
               if(isListingSitemapUrl(url)){listingsSkipped++;continue}
-              // Below city directory pages (150) so results stream while
-              // later states are still being discovered.
-              children.push({url,depth:item.depth+1,location:null,via:'Sitemap index',score:140,kind:'sitemap'})
+              // Below directory pages (700+) so results stream while
+              // later states are still being discovered, but above
+              // city/area and generic pages so discovery keeps moving.
+              children.push({url,depth:item.depth+1,location:null,via:'Sitemap index',score:500,kind:'sitemap'})
             }
             const before=queueLength();pushItems(children)
             emit({type:'status',message:'Sitemap index '+item.url+' — '+(queueLength()-before)+' directory sitemaps queued'+
@@ -828,19 +888,22 @@ function createHarvestRun(rawOptions,onEvent=()=>{}){
         noteDeepPageOutcome(rows.length-rowsBefore)
         if(enough()||item.depth>=depthCap){activeWorkers--;continue}
         if(deep){
+          // Link-text scores use crawlLinks' own small scale and can stack
+          // (contact + team + pattern); cap their contribution below the
+          // directory tier so a generic page never outranks agent pages.
           const items=crawlLinks(page.html,page.url,[])
             .filter(link=>allowedHosts.has(hostOf(link.url)))
             .map(link=>({url:link.url,depth:item.depth+1,location:null,via:link.text,
-              score:Math.max(link.score,scoreSiteUrl(link.url)),kind:'page'}))
+              score:Math.max(Math.min(link.score,400),scoreSiteUrl(link.url)),kind:'page'}))
           const linked=anchors(page.html,page.url).map(link=>link.url)
           for(const url of linked){
             if(!allowedHosts.has(hostOf(url)))continue
             const score=scoreSiteUrl(url)
-            if(score>=65)items.push({url,depth:item.depth+1,location:null,via:'Directory link',score,kind:'page'})
+            if(score>=DEEP_HIGH_PRIORITY_SCORE)items.push({url,depth:item.depth+1,location:null,via:'Directory link',score,kind:'page'})
           }
           for(const url of deriveDirectoryPages(linked))
             if(allowedHosts.has(hostOf(url)))
-              items.push({url,depth:item.depth+1,location:null,via:'Directory page',score:150,kind:'page'})
+              items.push({url,depth:item.depth+1,location:null,via:'Directory page',score:900,kind:'page'})
           pushItems(items)
         }else{
           pushItems(crawlLinks(page.html,page.url,options.locations)
@@ -853,7 +916,7 @@ function createHarvestRun(rawOptions,onEvent=()=>{}){
     await Promise.all(Array.from({length:options.concurrency},worker))
     const summary={rows,found:rows.length,pages,errors,stopped:stopped||controller.signal.aborted,
       emails:rows.filter(r=>r.email).length,phones:rows.filter(r=>r.phone).length,
-      mode:options.mode,sitemaps:sitemapsRead,listingPagesSkipped,lowPriorityDropped}
+      mode:options.mode,sitemaps:sitemapsRead,listingPagesSkipped,lowPriorityDropped,totalQueueCapDropped}
     emit({type:'done',...summary})
     return summary
   })()
@@ -1021,7 +1084,7 @@ module.exports={
   extractEmails,extractPhones,extractRecords,normalizePhone,anchors,findContactLinks,
   parseLocation,parseLocations,detectUrlPattern,expandPattern,crawlLinks,
   parseSiteList,parseRobotsSitemaps,extractSitemapUrls,discoverPatterns,deriveDirectoryPages,scoreSiteUrl,isListingUrl,isListingSitemapUrl,
-  DEEP_QUEUE_CAP,DEEP_STALL_LIMIT,DEEP_HIGH_PRIORITY_SCORE,
+  DEEP_QUEUE_CAP,DEEP_TOTAL_QUEUE_CAP,DEEP_STALL_LIMIT,DEEP_HIGH_PRIORITY_SCORE,
   parseForms,parseForm,fieldKind,formScore,fillForm,Pacer,fetchPage,
   searchUrl,parseSearchResults,searchWeb,normalizeOptions,queriesFor,
   createHarvestRun,runHarvest,findContactPage,submitContactForm,createContactRun,runContact
