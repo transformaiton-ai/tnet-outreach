@@ -1,6 +1,6 @@
 # TNet Outreach with ALO
 
-A desktop workspace from Transformaiton for prospect research, editable outreach drafts and follow-ups. This is the **0.4.3 pilot**. The first campaign contains fictional businesses. No live worker, mailbox, model account or paid service starts on install.
+A desktop workspace from Transformaiton for prospect research, editable outreach drafts and follow-ups. This is the **0.4.4 pilot**. The first campaign contains fictional businesses. No live worker, mailbox, model account or paid service starts on install.
 
 [Download the 57-second narrated demo (MP4)](https://github.com/transformaiton-ai/tnet-outreach/raw/refs/heads/main/media/demo.mp4) · [Preview a local search](media/preview.gif) · [Watch ALO draft a message](media/alo.gif)
 
@@ -48,7 +48,7 @@ Choose **Try the real search** at the end of the tour. You can also type “Find
 
 ## Emails tab
 
-The desktop **Emails** tab has three tools that work from your computer:
+The desktop **Emails** tab has three tools that work from your computer. While any of them runs, a progress bar and live counter show how far it has got — against your result limit when you set one, or against the page/site limit when the limit is `0`. If the counter does not go up for 5 minutes, a warning banner appears suggesting you stop the run; it clears by itself when new results arrive.
 
 ### Emails & phones
 
