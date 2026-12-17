@@ -88,6 +88,11 @@ async function exercise(browser,filename,pilot=false){
   await click('export')
   const file=await download
   assert.match(file.suggestedFilename(),/\.csv$/)
+  await click('nav','Emails')
+  assert.match(await page.textContent('#work'),/Emails & phones/)
+  assert.ok(await page.isDisabled('[data-act=harvestStart]'))
+  await click('emailMode','contact')
+  assert.ok(await page.isDisabled('#contactGo'))
   await click('nav','Connections')
   await click('install')
   assert.match(await dialogTitle(),/Desktop setup/)
