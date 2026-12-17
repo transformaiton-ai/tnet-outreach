@@ -210,7 +210,7 @@ test('discovers directory patterns and derives city pages at scale',()=>{
   assert.equal(H.scoreSiteUrl('https://broker.com/city/ca/san-diego/agents'),150)
   assert.equal(H.scoreSiteUrl('https://broker.com/ca/san-diego/agents/jane-doe/aid-AAA111'),90)
   assert.equal(H.scoreSiteUrl('https://broker.com/contact'),80)
-  assert.equal(H.scoreSiteUrl('https://broker.com/property/123-main-st'),1)
+  assert.equal(H.scoreSiteUrl('https://broker.com/property/123-main-st'),-1)
   assert.equal(H.scoreSiteUrl('https://broker.com/logo.png'),-1)
 })
 
@@ -262,8 +262,9 @@ test('deep crawl: seed → robots → sitemap index → city pages, deduped, on-
   ])
   assert.equal(summary.rows.find(r=>r.email==='jane.doe@broker.com').phone,'(619) 872-0101')
   assert.equal(summary.rows.find(r=>r.email==='jane.doe@broker.com').name,'Jane Doe')
-  // Listing sitemaps and off-domain pages are never fetched.
+  // Listing sitemaps, listing pages and off-domain pages are never fetched.
   assert.ok(!fetched.some(url=>url.includes('listings')))
+  assert.ok(!fetched.some(url=>url.includes('/property/')))
   assert.ok(!fetched.some(url=>url.includes('elsewhere.example.net')))
   // City directory pages are read before individual profiles.
   assert.ok(fetched.indexOf('https://broker.com/city/ca/san-diego/agents')<
@@ -288,4 +289,123 @@ test('deep crawl honors the result limit and STOP',async()=>{
   assert.equal(stopped.found,0)
   await assert.rejects(()=>H.runHarvest({mode:'sites',sites:'',delay:0,fetchImpl:first.fetchImpl}),
     /Paste at least one website/)
+})
+
+test('listing-pattern URLs are skipped while directory pages are kept',()=>{
+  const skipped=[
+    'https://www.remax.com/homes-for-sale/wa/shaw-island/city/9026859',
+    'https://www.exprealty.com/durham-ca-real-estate/condos',
+    'https://broker.com/homes/austin',
+    'https://broker.com/townhomes/austin',
+    'https://broker.com/property/123-main-st',
+    'https://broker.com/properties/123-main-st',
+    'https://broker.com/listing/123-main-st',
+    'https://broker.com/listings/austin',
+    'https://broker.com/austin/for-sale',
+    'https://broker.com/austin/for-rent',
+    'https://broker.com/rentals/austin',
+    'https://broker.com/mls/123456',
+    'https://broker.com/sold/austin',
+    'https://broker.com/open-houses/austin',
+    'https://broker.com/austin-tx-real-estate/',
+    'https://broker.com/agents/jane-doe/listings'
+  ]
+  for(const url of skipped){
+    assert.equal(H.isListingUrl(url),true,url)
+    assert.equal(H.scoreSiteUrl(url),-1,url)
+  }
+  const kept=[
+    'https://www.remax.com/usa/en/real-estate-agents',
+    'https://www.compass.com/agents/',
+    'https://broker.com/city/ca/san-diego/agents',
+    'https://broker.com/ca/san-diego/agents/jane-doe/aid-AAA111',
+    'https://broker.com/offices/seattle',
+    'https://broker.com/team',
+    'https://broker.com/about',
+    'https://broker.com/contact',
+    'https://broker.com/smith-real-estate/about',
+    'https://broker.com/homes-for-sale/wa/seattle/agents'
+  ]
+  for(const url of kept){
+    assert.equal(H.isListingUrl(url),false,url)
+    assert.ok(H.scoreSiteUrl(url)>=55,url)
+  }
+})
+
+test('deep crawl queue cap drops low-priority pages but keeps agent pages',async()=>{
+  assert.equal(H.DEEP_QUEUE_CAP,60000)
+  const generic=Array.from({length:10},(_,i)=>`<url><loc>https://broker.com/page-${i+1}</loc></url>`).join('')
+  const agents=Array.from({length:3},(_,i)=>`<url><loc>https://broker.com/agents/agent-${i+1}</loc></url>`).join('')
+  const pages=new Map([
+    ['https://broker.com/','<title>Broker</title>'],
+    ['https://broker.com/robots.txt','User-agent: *\nSitemap: https://broker.com/sitemap-pages.xml'],
+    ['https://broker.com/sitemap-pages.xml',`<urlset>${generic}${agents}`+
+      '<url><loc>https://www.remax.com/homes-for-sale/wa/shaw-island/city/9026859</loc></url>'+
+      '<url><loc>https://broker.com/homes-for-sale/wa/shaw-island/city/9026859</loc></url></urlset>']
+  ])
+  const fetched=[],events=[]
+  const summary=await H.runHarvest({
+    mode:'sites',sites:'broker.com',limit:0,pageBudget:4,delay:0,concurrency:1,queueCap:5,
+    fetchImpl:async url=>{
+      fetched.push(url)
+      return response(pages.get(url)||'missing',pages.has(url)?200:404,url)
+    }
+  },event=>events.push(event))
+  assert.ok(events.some(e=>e.type==='status'&&/Queue cap reached \(5 waiting\)/.test(e.message)))
+  assert.equal(summary.lowPriorityDropped,6)
+  // 4 generic pages filled the cap; all 3 agent pages still queued behind it.
+  assert.equal(events.filter(e=>e.type==='progress').at(-1).queued,7)
+  assert.equal(summary.listingPagesSkipped,1)
+  assert.ok(!fetched.some(url=>url.includes('homes-for-sale')))
+})
+
+test('deep crawl stall guard drops low-priority queue and keeps directory pages',async()=>{
+  assert.equal(H.DEEP_STALL_LIMIT,500)
+  const generic=Array.from({length:12},(_,i)=>`<url><loc>https://broker.com/page-${i+1}</loc></url>`).join('')
+  const pages=new Map([
+    ['https://broker.com/','<title>Broker</title>'],
+    ['https://broker.com/robots.txt','User-agent: *\nSitemap: https://broker.com/sitemap-pages.xml'],
+    ['https://broker.com/sitemap-pages.xml',`<urlset>${generic}</urlset>`],
+    ['https://broker.com/page-4','<title>Generic</title><a href="/agents">Agents</a><a href="/page-99">More</a>'],
+    ['https://broker.com/agents','<title>Agents</title><a href="mailto:jane@broker.com">Jane</a>']
+  ])
+  const fetched=[],events=[]
+  const summary=await H.runHarvest({
+    mode:'sites',sites:'broker.com',limit:0,pageBudget:50,delay:0,concurrency:1,stallPageLimit:5,
+    fetchImpl:async url=>{
+      fetched.push(url)
+      const html=pages.get(url)||(/^https:\/\/broker\.com\/page-\d+$/.test(url)?'<title>Generic</title>':'missing')
+      return response(html,html==='missing'?404:200,url)
+    }
+  },event=>events.push(event))
+  assert.equal(summary.found,1)
+  assert.deepEqual(summary.rows.map(r=>r.email),['jane@broker.com'])
+  assert.ok(fetched.includes('https://broker.com/agents'))
+  assert.ok(!fetched.includes('https://broker.com/page-5'))
+  assert.ok(!fetched.includes('https://broker.com/page-99'))
+  assert.ok(events.some(e=>e.type==='status'&&
+    /5 pages with no new contacts — likely listing pages; skipping ahead \(8 low-priority pages dropped\)/.test(e.message)))
+  assert.equal(summary.lowPriorityDropped,8)
+})
+
+test('deep crawl stall guard finishes cleanly when only low-priority pages remain',async()=>{
+  const generic=Array.from({length:12},(_,i)=>`<url><loc>https://broker.com/page-${i+1}</loc></url>`).join('')
+  const pages=new Map([
+    ['https://broker.com/','<title>Broker</title>'],
+    ['https://broker.com/robots.txt','User-agent: *\nSitemap: https://broker.com/sitemap-pages.xml'],
+    ['https://broker.com/sitemap-pages.xml',`<urlset>${generic}</urlset>`]
+  ])
+  const fetched=[]
+  const summary=await H.runHarvest({
+    mode:'sites',sites:'broker.com',limit:0,pageBudget:50,delay:0,concurrency:1,stallPageLimit:5,
+    fetchImpl:async url=>{
+      fetched.push(url)
+      const html=pages.get(url)||(/^https:\/\/broker\.com\/page-\d+$/.test(url)?'<title>Generic</title>':'missing')
+      return response(html,html==='missing'?404:200,url)
+    }
+  })
+  assert.equal(summary.found,0)
+  assert.ok(summary.pages<50)
+  assert.ok(!fetched.includes('https://broker.com/page-5'))
+  assert.equal(summary.stopped,false)
 })
