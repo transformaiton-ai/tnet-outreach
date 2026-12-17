@@ -32,7 +32,7 @@ if(!state){
 }
 if(!state.contactProfile)state.contactProfile={name:'',email:'',phone:'',message:''}
 let emailMode='harvest'
-const emailForm={keyword:'realtors',locations:'Irvine, CA',engine:'duckduckgo',limit:1000,pageBudget:500,seeds:'',wantEmails:true,wantPhones:true}
+const emailForm={keyword:'realtors',locations:'Irvine, CA',engine:'duckduckgo',limit:1000,pageBudget:500,seeds:'',sites:'',wantEmails:true,wantPhones:true}
 let harvestRun={id:'',running:false,rows:[],found:0,pages:0,queued:0,errors:0,status:'Ready'}
 let contactRun={id:'',running:false,log:[],sent:0,skipped:0,failed:0,checked:0,queued:0,status:'Ready'}
 const campaign=()=>state.campaigns.find(c=>c.id===state.active)
@@ -537,13 +537,44 @@ function searchPanel(){
     (emailMode==='harvest'?'<div class="actions checkline"><label><input type="checkbox" data-email-field="wantEmails" '+(emailForm.wantEmails?'checked':'')+'> Emails</label><label><input type="checkbox" data-email-field="wantPhones" '+(emailForm.wantPhones?'checked':'')+'> Phones</label></div>':'')+
     '<small>ALO reads page source, learns each business email domain, follows contact/directory links and expands city/state URL patterns. Requests are paced and capped at four at a time.</small></div>'
 }
+// Mirrors the main-process site-list parser so the recognized count is honest;
+// the desktop re-parses the same text before crawling.
+function countSites(text){
+  const seen=new Set()
+  for(const raw of String(text||'').split(/[\s,;]+/)){
+    const token=raw.replace(/^["'([{<]+/,'').replace(/["')\]}>]+$/,'').trim()
+    if(!token||token.includes('@'))continue
+    const host=token.replace(/^https?:\/\//i,'').split(/[/?#]/)[0].split(':')[0].toLowerCase()
+    const labels=host.split('.'),tld=labels.at(-1)
+    if(labels.length<2||!/^[a-z]{2,24}$/.test(tld))continue
+    if(['csv','tsv','txt','png','jpg','jpeg','gif','webp','svg','pdf','xlsx','xls','docx','doc','json','xml','zip','mp4','mp3'].includes(tld))continue
+    if(!labels.every(label=>/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label)))continue
+    seen.add(token.replace(/\/$/,'').toLowerCase())
+  }
+  return seen.size
+}
+function sitesPanel(){
+  const count=countSites(emailForm.sites)
+  return '<div class="panel pad flow"><div class="bar"><h2>Websites</h2><small>Paste websites separated by commas or new lines, or upload a CSV list.</small></div>'+
+    '<div class="fields">'+emailArea('Websites to capture from','sites','maxlength="60000" placeholder="https://www.coldwellbanker.com/, example.com, https://broker.example.org/agents"')+
+    emailField('Stop after results (0 = until STOP)','limit','type="number" min="0" max="100000" step="1"')+
+    emailField('Page limit','pageBudget','type="number" min="1" max="50000" step="1"')+'</div>'+
+    '<div class="actions checkline"><button type="button" data-act="siteFile">'+icon('up')+'Upload CSV list</button>'+
+    '<span id="siteCount">'+count+' website'+(count===1?'':'s')+' recognized</span>'+
+    '<label><input type="checkbox" data-email-field="wantEmails" '+(emailForm.wantEmails?'checked':'')+'> Emails</label>'+
+    '<label><input type="checkbox" data-email-field="wantPhones" '+(emailForm.wantPhones?'checked':'')+'> Phones</label></div>'+
+    '<small>ALO stays on the websites you provide. It reads robots.txt and sitemaps to map the whole directory — agents, offices, team and contact pages in every city and state the site lists — then collects published emails and phones. Property-listing sitemaps are skipped. One big directory site can yield thousands of contacts; set a result or page limit, or press STOP when you have enough. Requests are paced and capped at four at a time.</small></div>'
+}
 function harvestRowsHtml(){
   if(!harvestRun.rows.length)return '<p class="muted">Results will appear here live as ALO finds them.</p>'
   return harvestRun.rows.slice(-300).reverse().map(r=>'<div class="live-row"><div><b>'+esc(r.email||r.phone)+'</b><small>'+esc([r.name,r.company,r.city].filter(Boolean).join(' · '))+'</small></div><div><span>'+esc(r.email&&r.phone?r.phone:r.via||'')+'</span><small>'+link(r.source,'Source page')+'</small></div></div>').join('')+
     (harvestRun.rows.length>300?'<p class="muted">Showing the latest 300 of '+harvestRun.rows.length+'. Export or save the list for all results.</p>':'')
 }
 function harvestPanel(){
-  return '<div class="panel pad flow"><div class="bar"><div><h2>Emails &amp; phones</h2><p>Search, open result pages, and collect published emails and phone numbers.</p></div><div class="actions">'+
+  const sites=emailMode==='sites'
+  return '<div class="panel pad flow"><div class="bar"><div><h2>'+(sites?'From websites':'Emails &amp; phones')+'</h2><p>'+
+    (sites?'ALO deep-crawls each website — sitemaps, directory pages, every city and state the site lists — and collects published emails and phone numbers.':
+      'Search, open result pages, and collect published emails and phone numbers.')+'</p></div><div class="actions">'+
     (harvestRun.running?'<button type="button" class="primary" data-act="harvestStop">STOP</button>':
       '<button type="button" class="primary" data-act="harvestStart" '+(desktop?'':'disabled')+'>Start collecting</button>')+'</div></div>'+
     '<div class="counter-grid"><div><span>Found</span><b id="harvestFound">'+harvestRun.found+'</b></div><div><span>Pages read</span><b id="harvestPages">'+harvestRun.pages+'</b></div><div><span>Queued</span><b id="harvestQueued">'+harvestRun.queued+'</b></div><div><span>Skipped pages</span><b id="harvestErrors">'+harvestRun.errors+'</b></div></div>'+
@@ -574,17 +605,35 @@ function emailsPage(){
   return heading('Emails','Collect published emails and phones, or send your message through company contact pages.')+
     '<div class="segmented" role="tablist" aria-label="Email tools">'+
     '<button type="button" data-act="emailMode" data-val="harvest" class="'+(emailMode==='harvest'?'on':'')+'">Emails &amp; phones</button>'+
+    '<button type="button" data-act="emailMode" data-val="sites" class="'+(emailMode==='sites'?'on':'')+'">From websites</button>'+
     '<button type="button" data-act="emailMode" data-val="contact" class="'+(emailMode==='contact'?'on':'')+'">Contact pages</button></div>'+
     (!desktop?'<p class="notice">Live web collecting and contact-form sending run in the desktop app. Your search and message can be prepared here.</p>':'')+
-    searchPanel()+(emailMode==='harvest'?harvestPanel():contactPanel())
+    (emailMode==='sites'?sitesPanel():searchPanel())+(emailMode==='contact'?contactPanel():harvestPanel())
 }
 function bindEmailInputs(){
   document.querySelectorAll('[data-email-field]').forEach(input=>{
     input.oninput=()=>{
       const key=input.dataset.emailField
       emailForm[key]=input.type==='checkbox'?input.checked:['limit','pageBudget'].includes(key)?Number(input.value):input.value
+      if(key==='sites'&&$('siteCount')){
+        const count=countSites(emailForm.sites)
+        $('siteCount').textContent=count+' website'+(count===1?'':'s')+' recognized'
+      }
     }
   })
+  const picker=$('siteFile')
+  if(picker)picker.onchange=async e=>{
+    const file=e.target.files[0]
+    e.target.value=''
+    if(!file)return
+    try{
+      if(file.size>5000000)throw Error('Please upload up to 5 MB at a time.')
+      const text=await file.text()
+      emailForm.sites=(emailForm.sites.trim()?emailForm.sites.trim()+'\n':'')+text.trim()
+      render()
+      notify(countSites(emailForm.sites)+' websites recognized from '+file.name+'.')
+    }catch(err){error(err)}
+  }
   document.querySelectorAll('[data-profile-field]').forEach(input=>{
     input.oninput=()=>{
       state.contactProfile[input.dataset.profileField]=input.value;save()
@@ -594,13 +643,15 @@ function bindEmailInputs(){
   })
 }
 function webOptions(){
-  return {keyword:emailForm.keyword,locations:emailForm.locations,engine:emailForm.engine,
+  return {mode:emailMode==='sites'?'sites':'search',sites:emailForm.sites,
+    keyword:emailForm.keyword,locations:emailForm.locations,engine:emailForm.engine,
     limit:Number(emailForm.limit)||0,pageBudget:Number(emailForm.pageBudget)||500,seeds:emailForm.seeds,
     wantEmails:!!emailForm.wantEmails,wantPhones:!!emailForm.wantPhones}
 }
 async function startHarvest(){
   if(!desktop)return notify('Open the desktop app to collect from the web.')
-  if(!emailForm.keyword.trim()&&!emailForm.seeds.trim())return notify('Add a keyword or paste a website URL.')
+  if(emailMode==='sites'&&!countSites(emailForm.sites))return notify('Paste at least one website, or upload a CSV list.')
+  if(emailMode!=='sites'&&!emailForm.keyword.trim()&&!emailForm.seeds.trim())return notify('Add a keyword or paste a website URL.')
   if(!emailForm.wantEmails&&!emailForm.wantPhones)return notify('Choose emails, phones, or both.')
   harvestRun={id:'',running:true,rows:[],found:0,pages:0,queued:0,errors:0,status:'Starting…'}
   render()
@@ -676,7 +727,9 @@ function harvestCsv(){
 function saveHarvestList(){
   if(!harvestRun.rows.length)return
   const place=emailForm.locations.split(/\n|;/)[0]?.trim()||''
-  const name=(emailForm.keyword.trim()||'Web results')+(place?' · '+place:'')+' · Emails'
+  const firstSite=emailMode==='sites'?harvestRun.rows.find(r=>r.website)?.website:''
+  const name=(emailMode==='sites'?(firstSite?O.host(firstSite):'Websites'):
+    (emailForm.keyword.trim()||'Web results')+(place?' · '+place:''))+' · Emails'
   const c=O.campaign({name:name.slice(0,90),sector:campaign().sector,place,
     brand:campaign().demo?'':campaign().brand,sender:campaign().demo?'':campaign().sender,
     offer:campaign().demo?'':campaign().offer,question:campaign().demo?'':campaign().question})
@@ -764,7 +817,7 @@ function renderChat(){
   $('pose').src=p?.stage==='Won'?'mascot-03-celebrate.png':p?'mascot-08-thinking.png':'mascot-01-hello.png'
   $('mode').innerHTML=(ready&&state.ai?'AI chat':'Guided mode')+icon('down')
   const intro=p?(active(p)?(p.draft?'I can suggest a shorter draft or schedule a follow-up. You control what goes out.':explain(p)):explain(p)):
-    tab==='Emails'?'Search a keyword and city, then collect published emails and phones — or save your message and send it through contact pages. Google may block automated search; DuckDuckGo is the safer default.':
+    tab==='Emails'?'Search a keyword and city, capture every email and phone from whole websites, or save your message and send it through contact pages. Google may block automated search; DuckDuckGo is the safer default.':
     tab==='Connections'?'Start with your business profile. Then connect a mailbox and check that human approval is turned on.':
     tab==='Pipeline'?c.leads.filter(p=>active(p)&&due(p)).length+' follow-ups due. Log replies and meetings here to see how your campaign is doing.':
     tab==='Drafts'?'Choose a draft to edit. Check the opening line against your source before you use it.':
@@ -773,7 +826,7 @@ function renderChat(){
   $('chat').innerHTML='<div class="bubble">'+esc(intro)+first+'</div>'+messages.filter(m=>m.context===context).map(m=>'<div class="bubble'+(m.user?' user':'')+'">'+esc(m.text)+'</div>').join('')
   $('chat').scrollTop=$('chat').scrollHeight
   const hints=p&&active(p)?['Why this lead?',p.draft?'Make it shorter':'Write a draft','Follow up tomorrow']:
-    tab==='Emails'?['Find emails','Contact pages','How does collecting work?']:tab==='Connections'?['How do I verify emails?','How does sending work?']:['Who should I start with?','Find more leads','What’s due?']
+    tab==='Emails'?['Find emails','From websites','Contact pages']:tab==='Connections'?['How do I verify emails?','How does sending work?']:['Who should I start with?','Find more leads','What’s due?']
   $('ideas').innerHTML=hints.map(v=>btn('ask',v,'','',v)).join('')
 }
 async function ask(text){
@@ -785,6 +838,10 @@ async function ask(text){
   const action=()=>{if(p&&active(p))return true;reply('Open an active prospect first.');return false}
   if(/call script|call guide|what.*say.*phone/.test(q)&&p&&active(p))return callScript(p)
   if(/^(?:show |start |take |replay )?(?:the |a )?(?:guided |quick )?(?:tour|tutorial|walkthrough)/.test(q))return startTour()
+  if(/from websites|website list|whole website|entire website|capture.*website/.test(q)){
+    emailMode='sites';if(Number(emailForm.pageBudget)<=500)emailForm.pageBudget=5000;go('Emails')
+    return reply('Paste websites or upload a CSV list, set a limit, then start collecting. I read each site’s sitemaps and directory pages — every city and state it lists — and collect published emails and phones until your limit or STOP.')
+  }
   if(/find emails|collect|harvest|contact pages?|emails & phones/.test(q)){
     emailMode=/contact page/.test(q)?'contact':'harvest';go('Emails')
     return reply(emailMode==='contact'?'Save your name, email, phone and message, choose the search, then press GO. I log every site as sent, skipped or failed.':'Choose a keyword, cities and engine, then start collecting. I read page source, learn each business domain, and follow directory links until your limit or STOP.')
@@ -858,7 +915,7 @@ function preventContact(p){
   })
 }
 function help(){
-  dialog('Getting started',btn('tour','Replay ALO’s five-step tour','aqua','help')+'<h3>1. Choose your audience</h3><p>Use the campaign menu to describe your offer. Find leads by location or import a spreadsheet.</p><h3>2. Check the evidence</h3><p>Open a prospect and add a fact you can support. Ask ALO for a draft and edit it in place.</p><h3>3. Review before outreach</h3><p>Use Emails to collect published emails/phones or send through contact pages. Use Connections for research, verification, mail and replies. Log meetings and deal values in Pipeline. Local stages are manual.</p>'+link(github+'#readme','Setup and source code')+link('https://www.transformaiton.net/tools/tnet-outreach','TNet Outreach help page')+'<small>TNet Outreach 0.3.0 · AGPL-3.0-only · Includes work by Sellbird contributors.</small>')
+  dialog('Getting started',btn('tour','Replay ALO’s five-step tour','aqua','help')+'<h3>1. Choose your audience</h3><p>Use the campaign menu to describe your offer. Find leads by location or import a spreadsheet.</p><h3>2. Check the evidence</h3><p>Open a prospect and add a fact you can support. Ask ALO for a draft and edit it in place.</p><h3>3. Review before outreach</h3><p>Use Emails to collect published emails/phones by search or from whole websites, or send through contact pages. Use Connections for research, verification, mail and replies. Log meetings and deal values in Pipeline. Local stages are manual.</p>'+link(github+'#readme','Setup and source code')+link('https://www.transformaiton.net/tools/tnet-outreach','TNet Outreach help page')+'<small>TNet Outreach 0.4.0 · AGPL-3.0-only · Includes work by Sellbird contributors.</small>')
 }
 async function handle(a,v){
   const p=current()
@@ -868,7 +925,12 @@ async function handle(a,v){
     case 'brief':return brief(true)
     case 'switch':return switchTo(v)
     case 'nav':return go(v)
-    case 'emailMode':emailMode=v;return render()
+    case 'emailMode':
+      emailMode=v
+      // A whole directory site needs a bigger page budget than a search.
+      if(v==='sites'&&Number(emailForm.pageBudget)<=500)emailForm.pageBudget=5000
+      return render()
+    case 'siteFile':return $('siteFile').click()
     case 'harvestStart':return startHarvest()
     case 'harvestStop':harvestRun.status='Stopping…';updateHarvestDom();return desktop?.stopWebRun(harvestRun.id)
     case 'contactStart':return startContact()

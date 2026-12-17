@@ -172,7 +172,7 @@ const places=new Map()
   }
   async function request(address,body){
     const options={credentials:'omit',redirect:'error',signal:AbortSignal.timeout(body?14500:13500)}
-    if(typeof window==='undefined')options.headers={'User-Agent':'TNetOutreach/0.3 (https://www.transformaiton.net)'}
+    if(typeof window==='undefined')options.headers={'User-Agent':'TNetOutreach/0.4 (https://www.transformaiton.net)'}
     if(body){options.body=new URLSearchParams({data:body});options.method='POST'}
     const response=await fetch(address,options)
     if(!response.ok)throw Error('Service returned '+response.status)

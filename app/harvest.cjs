@@ -77,6 +77,9 @@ function associatedName(source,occurrences){
   for(const occurrence of occurrences){
     const info=nearbyFieldInfo(source,occurrence.index,['fullName','displayName','agentName','contactName','name'])
     if(!info.value)continue
+    // Directory JSON also carries timezone objects ({"name":"Central Standard
+    // Time"}) near contact fields; those are not people.
+    if(/(?:standard|daylight) time$/i.test(info.value)||/time ?zone/i.test(info.value))continue
     // Directory JSON puts fullName before phone/email in the same object.
     // A following name usually belongs to the next person, so do not use it
     // for JSON fields. Visible mailto/tel cards can have the name either side,
@@ -264,6 +267,127 @@ function crawlLinks(html,baseUrl,locations=[]){
   }
   return scored.sort((a,b)=>b.score-a.score).slice(0,300)
 }
+// --- From-websites deep crawl helpers -------------------------------------
+// Parse a pasted list or CSV text into normalized site URLs. Tokens may be
+// separated by commas, newlines, semicolons, tabs or spaces; CSV cells may be
+// quoted and mixed with names/emails/headers — only URL/domain-looking cells
+// are kept.
+const SITE_FILE_EXT=new Set(['csv','tsv','txt','png','jpg','jpeg','gif','webp','svg','pdf','xlsx','xls','docx','doc','json','xml','zip','mp4','mp3'])
+function parseSiteList(input){
+  const text=Array.isArray(input)?input.join('\n'):String(input??'')
+  const sites=[],seen=new Set()
+  for(const raw of text.split(/[\s,;]+/)){
+    const token=raw.replace(/^["'([{<]+/,'').replace(/["')\]}>]+$/,'').trim()
+    if(!token||token.includes('@'))continue
+    const bare=token.replace(/^https?:\/\//i,'')
+    const host=bare.split(/[/?#]/)[0].split(':')[0].toLowerCase()
+    const labels=host.split('.')
+    if(labels.length<2)continue
+    const tld=labels.at(-1)
+    if(!/^[a-z]{2,24}$/.test(tld)||SITE_FILE_EXT.has(tld))continue
+    if(!labels.every(label=>/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label)))continue
+    const url=validUrl(token)
+    if(!url)continue
+    const key=url.replace(/\/$/,'')
+    if(seen.has(key))continue
+    seen.add(key);sites.push(url)
+    if(sites.length>=500)break
+  }
+  return sites
+}
+function parseRobotsSitemaps(text){
+  const urls=[],seen=new Set()
+  for(const line of String(text??'').split(/\r?\n/)){
+    const match=line.match(/^\s*sitemap\s*:\s*(\S+)/i)
+    if(!match)continue
+    const url=validUrl(decode(match[1]))
+    if(url&&!seen.has(url)){seen.add(url);urls.push(url)}
+  }
+  return urls
+}
+// Parse a sitemap document. Returns {index, urls}: index=true when the file
+// is a sitemap index whose <loc> entries are child sitemap files. Plain-text
+// sitemaps (one URL per line) are accepted too.
+function extractSitemapUrls(xml){
+  const source=decode(String(xml??''))
+  const index=/<sitemapindex[\s>]/i.test(source)
+  const urls=[],seen=new Set()
+  const add=raw=>{
+    const url=validUrl(clean(raw))
+    if(url&&!seen.has(url)){seen.add(url);urls.push(url)}
+  }
+  for(const match of source.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/gi)){
+    add(match[1])
+    if(urls.length>=50000)break
+  }
+  if(!urls.length)for(const line of source.split(/\r?\n/)){
+    const token=line.trim()
+    if(/^https?:\/\//i.test(token))add(token)
+    if(urls.length>=50000)break
+  }
+  return {index,urls}
+}
+const ID_SEGMENT=/^(?:aid|oid|pid|id)-|^[a-z0-9]{16,}$/i
+// Group directory URLs by route template, e.g. every
+// /{state}/{city}/agents/{name}/aid-… profile page becomes one pattern with
+// the states and cities the site itself lists.
+function discoverPatterns(urls){
+  const groups=new Map()
+  for(const value of urls||[]){
+    const pattern=detectUrlPattern(value)
+    if(!pattern)continue
+    // Everything after the directory keyword (agents/offices/…) identifies a
+    // person or office, so it placeholders into one shared template.
+    const keywordAt=pattern.parts.findIndex((part,i)=>i>pattern.cityAt&&
+      /^(?:agents?|offices?|teams?|realtors?|brokers?|professionals?|people|staff)$/i.test(part))
+    const template=pattern.origin+'/'+pattern.parts.map((part,i)=>
+      i===pattern.stateAt?'{state}':i===pattern.cityAt?'{city}':
+      (keywordAt>=0&&i>keywordAt)||ID_SEGMENT.test(part)?'{id}':part).join('/')
+    let group=groups.get(template)
+    if(!group){
+      group={template,origin:pattern.origin,parts:pattern.parts,stateAt:pattern.stateAt,cityAt:pattern.cityAt,
+        count:0,states:new Set(),cities:new Set(),urls:[]}
+      groups.set(template,group)
+    }
+    group.count++;group.states.add(pattern.state);group.cities.add(pattern.city)
+    if(group.urls.length<5)group.urls.push(pattern.url)
+  }
+  return [...groups.values()].map(group=>({...group,states:[...group.states].sort(),cities:[...group.cities].sort()}))
+    .sort((a,b)=>b.count-a.count)
+}
+// City directory pages carry many agents per page, so derive them from the
+// profile URLs a sitemap lists: /{state}/{city}/agents/{name}/aid-… implies
+// /city/{state}/{city}/agents exists on the same site.
+function deriveDirectoryPages(urls){
+  const pages=new Set()
+  for(const value of urls||[]){
+    const pattern=detectUrlPattern(value)
+    if(!pattern)continue
+    const tail=pattern.parts.slice(pattern.cityAt+1).map(part=>part.toLowerCase())
+    if(!tail.some(part=>/^(?:agents?|offices?|teams?|realtors?|brokers?)$/.test(part)))continue
+    const kind=tail.find(part=>/^(?:agents?|offices?|teams?|realtors?|brokers?)$/.test(part))
+    pages.add(pattern.origin+'/city/'+pattern.state.toLowerCase()+'/'+pattern.city+'/'+kind)
+    if(pages.size>=20000)break
+  }
+  return [...pages]
+}
+const ASSET_PATH=/\.(?:pdf|jpg|jpeg|png|gif|webp|svg|css|js|zip|mp4|mp3|woff2?|ico)$/i
+const LISTING_PATH=/(?:^|\/)(?:listings?|properties|property|homes?-for-sale|for-sale|real-estate-for-sale)(?:\/|$)/i
+// Priority for deep-crawl pages: directory pages first, listings last.
+function scoreSiteUrl(value){
+  const url=validUrl(value)
+  if(!url)return -1
+  const path=new URL(url).pathname.toLowerCase()
+  if(ASSET_PATH.test(path))return -1
+  if(/\/city\/[a-z]{2}\/[^/]+\/(?:agents?|offices?|teams?)\/?$/.test(path))return 150
+  if(/\/[a-z]{2}\/[^/]+\/(?:agents?|offices?|teams?)\/[^/]+\/(?:aid|oid)-/i.test(path))return 90
+  if(/(?:^|\/)(?:contact|contact-us|contactus|get-in-touch)(?:\/|$)/.test(path))return 80
+  if(/(?:agents?|offices?|locations?|directory|team|staff|people|professionals?|realtors?|brokers?)/.test(path))return 65
+  if(detectUrlPattern(url))return 55
+  if(LISTING_PATH.test(path))return 1
+  if(/(?:sitemap|find-an-agent|our-team|meet-the-team)/.test(path))return 60
+  return 10
+}
 function attr(attrs,name){
   const m=attrs.match(new RegExp('\\b'+name+'\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\'|([^\\s>]+))','i'))
   return decode(m?.[1]||m?.[2]||m?.[3]||'')
@@ -346,7 +470,7 @@ async function readLimited(response,limit=3000000){
   }
   return Buffer.concat(chunks).toString('utf8')
 }
-async function fetchPage(url,{signal,fetchImpl=fetch,timeout=15000,pacer,method='GET',body,headers={},redirect='follow'}={}){
+async function fetchPage(url,{signal,fetchImpl=fetch,timeout=15000,pacer,method='GET',body,headers={},redirect='follow',maxBytes=3000000}={}){
   const target=validUrl(url)
   if(!target)throw Error('Invalid web address')
   if(pacer)await pacer.wait(target,signal)
@@ -358,7 +482,7 @@ async function fetchPage(url,{signal,fetchImpl=fetch,timeout=15000,pacer,method=
     headers:{'User-Agent':USER_AGENT,Accept:'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
       'Accept-Language':'en-US,en;q=0.9',...headers}
   })
-  const html=method==='HEAD'?'':await readLimited(response)
+  const html=method==='HEAD'?'':await readLimited(response,maxBytes)
   return {url:response.url||target,status:response.status,ok:response.ok,html,headers:response.headers,
     location:response.headers.get('location')||''}
 }
@@ -403,10 +527,12 @@ function normalizeOptions(options={}){
   const seeds=(Array.isArray(options.seeds)?options.seeds:String(options.seeds??'').split(/\n/))
     .map(v=>validUrl(clean(v))).filter(Boolean).slice(0,100)
   return {
+    mode:options.mode==='sites'?'sites':'search',
+    sites:parseSiteList(options.sites),
     keyword:clean(options.keyword).slice(0,160),locations,seeds,
     engine:['duckduckgo','bing','google'].includes(options.engine)?options.engine:'duckduckgo',
     limit:Math.max(0,Math.min(100000,Math.floor(Number(options.limit)||0))),
-    pageBudget:Math.max(1,Math.min(5000,Math.floor(Number(options.pageBudget)||500))),
+    pageBudget:Math.max(1,Math.min(50000,Math.floor(Number(options.pageBudget)||500))),
     wantEmails:options.wantEmails!==false,wantPhones:options.wantPhones!==false,
     concurrency:Math.max(1,Math.min(4,Math.floor(Number(options.concurrency)||4))),
     delay:Math.max(0,Math.min(5000,Number(options.delay??350))),
@@ -419,6 +545,23 @@ function queriesFor(options){
   return options.locations.map(location=>({query:options.keyword+' '+location.label,location}))
 }
 async function seedQueue(options,signal,pacer,emit){
+  if(options.mode==='sites'){
+    if(!options.sites.length)throw Error('Paste at least one website, or upload a CSV list of websites.')
+    const queue=[],origins=new Set()
+    for(const url of options.sites){
+      queue.push({url,depth:0,location:null,via:'Provided website',score:200,kind:'page'})
+      const origin=originOf(url)
+      if(origins.has(origin))continue
+      origins.add(origin)
+      // Discovery first: robots.txt names the sitemap indexes, and the
+      // conventional /sitemap.xml covers sites that do not list one.
+      queue.push({url:origin+'/robots.txt',depth:0,location:null,via:'robots.txt',score:190,kind:'robots'})
+      queue.push({url:origin+'/sitemap.xml',depth:0,location:null,via:'Sitemap',score:180,kind:'sitemap'})
+    }
+    emit({type:'status',message:'Deep-crawling '+options.sites.length+' website'+(options.sites.length===1?'':'s')+
+      ' — reading sitemaps to map every directory page.'})
+    return queue
+  }
   const queue=options.seeds.map(url=>({url,depth:0,location:null,via:'Pasted URL'}))
   for(const {query,location} of queriesFor(options)){
     if(signal.aborted)break
@@ -439,16 +582,68 @@ async function seedQueue(options,signal,pacer,emit){
 function createHarvestRun(rawOptions,onEvent=()=>{}){
   const options=normalizeOptions(rawOptions),controller=new AbortController(),pacer=new Pacer(options.delay)
   const emit=event=>{try{onEvent(event)}catch{}}
+  const deep=options.mode==='sites'
+  const allowedHosts=new Set(options.sites.map(hostOf))
   let stopped=false
   const promise=(async()=>{
-    const rows=[],seenRows=new Set(),visited=new Set(),queued=new Set()
-    let pages=0,errors=0,activeWorkers=0
-    const queue=await seedQueue(options,controller.signal,pacer,emit)
-    queue.forEach(item=>queued.add(item.url))
+    const rows=[],seenRows=new Set(),visited=new Set(),queued=new Set(),announcedPatterns=new Set()
+    let pages=0,errors=0,activeWorkers=0,sitemapsRead=0,listingsSkipped=0
+    // Deep mode crawls by priority buckets (directory pages before profiles
+    // before listings); search mode keeps its depth-ordered array.
+    const buckets=new Map();let bucketSize=0
+    const queue=[]
+    const queueLength=()=>deep?bucketSize:queue.length
+    function pushItems(items){
+      for(const item of items){
+        const key=item.url.replace(/\/$/,'')
+        if(visited.has(key)||queued.has(key))continue
+        queued.add(key)
+        if(deep){
+          const score=item.score??10
+          if(!buckets.has(score))buckets.set(score,{items:[],head:0})
+          buckets.get(score).items.push(item);bucketSize++
+        }else queue.push(item)
+      }
+    }
+    function nextItem(){
+      if(!deep)return queue.shift()
+      let best=null
+      for(const [score,bucket] of buckets)
+        if(bucket.head<bucket.items.length&&(best===null||score>best))best=score
+      if(best===null)return undefined
+      const bucket=buckets.get(best);bucketSize--
+      const item=bucket.items[bucket.head++]
+      if(bucket.head>1000&&bucket.head*2>bucket.items.length){
+        bucket.items=bucket.items.slice(bucket.head);bucket.head=0
+      }
+      return item
+    }
+    function enqueueSitemapUrls(urls,depth){
+      const items=[]
+      for(const url of urls){
+        if(!allowedHosts.has(hostOf(url)))continue
+        const score=scoreSiteUrl(url)
+        if(score<0)continue
+        items.push({url,depth,location:null,via:'Sitemap',score,kind:'page'})
+      }
+      for(const url of deriveDirectoryPages(urls))
+        if(allowedHosts.has(hostOf(url)))
+          items.push({url,depth,location:null,via:'Directory page',score:150,kind:'page'})
+      const before=queueLength();pushItems(items)
+      for(const pattern of discoverPatterns(urls)){
+        if(pattern.count<3||announcedPatterns.has(pattern.template))continue
+        announcedPatterns.add(pattern.template)
+        emit({type:'status',message:'Directory pattern '+pattern.template.slice(pattern.origin.length)+
+          ' — '+pattern.count+' pages across '+pattern.states.length+' state'+(pattern.states.length===1?'':'s')+'.'})
+      }
+      return queueLength()-before
+    }
+    pushItems(await seedQueue(options,controller.signal,pacer,emit))
     const enough=()=>options.limit&&rows.length>=options.limit
+    const depthCap=deep?6:3
     async function worker(){
       while(!controller.signal.aborted&&!enough()&&pages<options.pageBudget){
-        const item=queue.shift()
+        const item=nextItem()
         if(!item){
           if(!activeWorkers)return
           await wait(25);continue
@@ -456,17 +651,63 @@ function createHarvestRun(rawOptions,onEvent=()=>{}){
         const key=item.url.replace(/\/$/,'')
         if(visited.has(key))continue
         visited.add(key);pages++;activeWorkers++
-        emit({type:'progress',pages,queued:queue.length,found:rows.length,message:'Reading '+item.url})
+        emit({type:'progress',pages,queued:queueLength(),found:rows.length,message:'Reading '+item.url})
         let page
         try{
-          page=await fetchPage(item.url,{signal:controller.signal,fetchImpl:options.fetchImpl,pacer})
+          page=await fetchPage(item.url,{signal:controller.signal,fetchImpl:options.fetchImpl,pacer,
+            maxBytes:item.kind==='sitemap'?12000000:3000000})
           if(!page.ok)throw Error('Returned '+page.status)
           const type=page.headers.get('content-type')||''
           if(type&&!/(?:text\/html|application\/xhtml|xml|json|text\/plain)/i.test(type))throw Error('Not a web page ('+type.split(';')[0]+')')
         }catch(error){
           activeWorkers--
           if(controller.signal.aborted)return
+          if(deep&&item.kind&&item.kind!=='page'){
+            emit({type:'status',message:'No '+(item.kind==='robots'?'robots.txt':'sitemap')+' at '+item.url+
+              ' ('+error.message+') — continuing with page links.'})
+            continue
+          }
           errors++;emit({type:'warning',message:item.url+' — '+error.message});continue
+        }
+        if(deep&&item.kind==='robots'){
+          const listed=parseRobotsSitemaps(page.html).filter(url=>allowedHosts.has(hostOf(url)))
+          // Property-listing sitemaps would flood the queue with homes for
+          // sale; agent/office/team directories are the contact pages.
+          const sitemaps=listed.filter(url=>!/listing/i.test(new URL(url).pathname))
+          listingsSkipped+=listed.length-sitemaps.length
+          pushItems(sitemaps.map(url=>({url,depth:0,location:null,via:'robots.txt',score:185,kind:'sitemap'})))
+          if(sitemaps.length)emit({type:'status',message:'robots.txt lists '+sitemaps.length+' directory sitemap'+
+            (sitemaps.length===1?'':'s')+' for '+hostOf(item.url)+
+            (listingsSkipped?' ('+listingsSkipped+' listing sitemaps skipped)':'')+'.'})
+          activeWorkers--;continue
+        }
+        if(deep&&item.kind==='sitemap'){
+          sitemapsRead++
+          if(sitemapsRead>400){
+            emit({type:'status',message:'Sitemap limit reached (400 files) — crawling the pages already queued.'})
+            activeWorkers--;continue
+          }
+          const {index,urls}=extractSitemapUrls(page.html)
+          if(index){
+            const children=[]
+            for(const url of urls){
+              if(!allowedHosts.has(hostOf(url)))continue
+              // Property-listing sitemaps would flood the queue with homes
+              // for sale; agent/office/team directories are the contact pages.
+              if(/listing/i.test(new URL(url).pathname)){listingsSkipped++;continue}
+              // Below city directory pages (150) so results stream while
+              // later states are still being discovered.
+              children.push({url,depth:item.depth+1,location:null,via:'Sitemap index',score:140,kind:'sitemap'})
+            }
+            const before=queueLength();pushItems(children)
+            emit({type:'status',message:'Sitemap index '+item.url+' — '+(queueLength()-before)+' directory sitemaps queued'+
+              (listingsSkipped?', '+listingsSkipped+' listing sitemaps skipped':'')+'.'})
+          }else{
+            const added=enqueueSitemapUrls(urls,item.depth+1)
+            emit({type:'status',message:'Sitemap '+item.url.split('/').pop()+' — '+added+' pages queued ('+
+              queueLength()+' waiting).'})
+          }
+          activeWorkers--;continue
         }
         const city=item.location?.label||''
         for(const row of extractRecords(page.html,{sourceUrl:page.url,city,wantEmails:options.wantEmails,wantPhones:options.wantPhones})){
@@ -474,22 +715,36 @@ function createHarvestRun(rawOptions,onEvent=()=>{}){
           const rowKey=row.email?'e:'+row.email:'p:'+row.phone
           if(seenRows.has(rowKey))continue
           seenRows.add(rowKey);rows.push(row)
-          emit({type:'row',row,found:rows.length,pages,queued:queue.length})
+          emit({type:'row',row,found:rows.length,pages,queued:queueLength()})
         }
-        if(enough()||item.depth>=3){activeWorkers--;continue}
-        for(const link of crawlLinks(page.html,page.url,options.locations)){
-          const linkKey=link.url.replace(/\/$/,'')
-          if(visited.has(linkKey)||queued.has(linkKey))continue
-          queued.add(linkKey)
-          queue.push({url:link.url,depth:item.depth+1,location:item.location,via:link.text})
+        if(enough()||item.depth>=depthCap){activeWorkers--;continue}
+        if(deep){
+          const items=crawlLinks(page.html,page.url,[])
+            .filter(link=>allowedHosts.has(hostOf(link.url)))
+            .map(link=>({url:link.url,depth:item.depth+1,location:null,via:link.text,
+              score:Math.max(link.score,scoreSiteUrl(link.url)),kind:'page'}))
+          const linked=anchors(page.html,page.url).map(link=>link.url)
+          for(const url of linked){
+            if(!allowedHosts.has(hostOf(url)))continue
+            const score=scoreSiteUrl(url)
+            if(score>=90)items.push({url,depth:item.depth+1,location:null,via:'Directory link',score,kind:'page'})
+          }
+          for(const url of deriveDirectoryPages(linked))
+            if(allowedHosts.has(hostOf(url)))
+              items.push({url,depth:item.depth+1,location:null,via:'Directory page',score:150,kind:'page'})
+          pushItems(items)
+        }else{
+          pushItems(crawlLinks(page.html,page.url,options.locations)
+            .map(link=>({url:link.url,depth:item.depth+1,location:item.location,via:link.text})))
+          queue.sort((a,b)=>a.depth-b.depth)
         }
-        queue.sort((a,b)=>a.depth-b.depth)
         activeWorkers--
       }
     }
     await Promise.all(Array.from({length:options.concurrency},worker))
     const summary={rows,found:rows.length,pages,errors,stopped:stopped||controller.signal.aborted,
-      emails:rows.filter(r=>r.email).length,phones:rows.filter(r=>r.phone).length}
+      emails:rows.filter(r=>r.email).length,phones:rows.filter(r=>r.phone).length,
+      mode:options.mode,sitemaps:sitemapsRead}
     emit({type:'done',...summary})
     return summary
   })()
@@ -656,6 +911,7 @@ module.exports={
   PROVIDERS,USER_AGENT,decode,validUrl,hostOf,originOf,pageTitle,validEmail,learnDomains,
   extractEmails,extractPhones,extractRecords,normalizePhone,anchors,findContactLinks,
   parseLocation,parseLocations,detectUrlPattern,expandPattern,crawlLinks,
+  parseSiteList,parseRobotsSitemaps,extractSitemapUrls,discoverPatterns,deriveDirectoryPages,scoreSiteUrl,
   parseForms,parseForm,fieldKind,formScore,fillForm,Pacer,fetchPage,
   searchUrl,parseSearchResults,searchWeb,normalizeOptions,queriesFor,
   createHarvestRun,runHarvest,findContactPage,submitContactForm,createContactRun,runContact
